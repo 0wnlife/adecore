@@ -251,6 +251,20 @@ export default {
             showResult: 'Show result',
             hideResult: 'Hide result'
         },
+        todos: {
+            title: 'To-do',
+            progress: '{{done}} of {{total}} done',
+            done_one: '{{count}} done',
+            done_other: '{{count}} done',
+            more_one: '{{count}} more',
+            more_other: '{{count}} more',
+            state: {
+                open: 'To do',
+                active: 'In progress',
+                paused: 'Stopped here',
+                done: 'Done'
+            }
+        },
         task: {
             named: '{{model}}: {{title}}',
             running: 'Running',

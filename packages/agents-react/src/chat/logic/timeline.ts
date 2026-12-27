@@ -11,6 +11,7 @@ import { isImageGeneration } from './generated-image';
 import { handbackReportOf } from './handback';
 import { sameItems } from './same-items';
 import { switchesSelection } from './selection-switch';
+import { todosOf } from './todos';
 import { toolEntry, toolSentenceKey } from './tool-catalog';
 import { hasFileChanges, isFileChange } from './tools';
 
@@ -19,6 +20,8 @@ interface TimelineOptions {
     expandedTurns: ReadonlySet<string>;
     expandedSubagents: ReadonlySet<string>;
     activeTurnId: string | null;
+    /* Whether items without a turn of their own, as a subagent's are, still get more. */
+    running?: boolean;
     /* The settled turns a fork went on after; a thread that cannot fork leaves it out. */
     forkedTurns?: ReadonlySet<string>;
     /* The host's programs drawn as tools of their own, whose runs read as their own sentences. */
@@ -54,6 +57,7 @@ const BLOCK_KINDS = new Set<TimelineRow['kind']>([
     'sent',
     'thinking',
     'changed-files',
+    'todos',
     'compaction',
     'selection-switch',
     'app-card',
@@ -376,12 +380,57 @@ function isImageRow(row: TimelineRow): boolean {
     return (row.kind === 'work' || row.kind === 'work-live') && isImageGeneration(row.tool);
 }
 
-function rowsForItems(items: ChatThreadItem[], options: TimelineOptions, children: Map<string, ChatThreadItem[]>, trace?: TurnTrace): TimelineRow[] {
+type TodosRow = Extract<TimelineRow, { kind: 'todos' }>;
+
+/*
+ * The one list of a turn: where the agent began it, as its last update left it. An agent sends the whole list at every
+ * change, so a row for each would repeat it. A finished list closes with its turn, and one with steps left stays open.
+ */
+function todosRowOf(items: readonly ChatThreadItem[], running: boolean, options: TimelineOptions, trace?: TurnTrace): TodosRow | null {
+    const updates = items.flatMap((item) => {
+        const todos = item.kind === 'tool' && parentOf(item) === null ? todosOf(item) : null;
+
+        return item.kind === 'tool' && todos !== null ? [{ tool: item, todos }] : [];
+    });
+
+    const tool = updates.find((update) => update.todos.length > 0)?.tool;
+    const todos = updates.at(-1)?.todos ?? [];
+
+    if (tool === undefined || todos.length === 0) {
+        return null;
+    }
+
+    // A key per way it opens by itself, so what a person did to the open list never opens the finished one.
+    const closes = !running && todos.every((todo) => todo.state === 'done');
+    const toggleId = closes ? tool.id : `${tool.id}:open`;
+    const toggled = options.expandedGroups.has(toggleId);
+
+    trace?.groupStates.push({ id: toggleId, expanded: toggled });
+
+    return { kind: 'todos', id: tool.id, tool, todos, running, expanded: toggled === closes, toggleId };
+}
+
+function rowsForItems(
+    items: ChatThreadItem[],
+    todos: TodosRow | null,
+    options: TimelineOptions,
+    children: Map<string, ChatThreadItem[]>,
+    trace?: TurnTrace
+): TimelineRow[] {
     const rows: TimelineRow[] = [];
     const tools: ChatToolItem[] = [];
 
     for (const item of items) {
         if (parentOf(item) !== null) {
+            continue;
+        }
+
+        if (item.kind === 'tool' && todosOf(item) !== null) {
+            if (item.id === todos?.id) {
+                flushTools(tools, rows, options, trace);
+                rows.push(todos);
+            }
+
             continue;
         }
 
@@ -695,12 +744,16 @@ function deriveActiveChunk(
     const rows = openingRows(turnId, turn, previousSelection, underMessages);
     const conversation = chunkItems.filter((item) => item.kind !== 'turn');
 
+    const todos = todosRowOf(conversation, active || (turn === undefined && options.running === true), options);
+
     // Without its call, a thought has nothing to stand over and stays where it was thought.
-    const live = shownRows(rowsForItems(conversation, options, children), options);
+    const live = shownRows(rowsForItems(conversation, todos, options, children), options);
     rows.push(...(active ? withLiveThought(live, conversation) : live));
 
     if (active) {
-        const tool = conversation.findLast((item): item is ChatToolItem => item.kind === 'tool' && item.state === 'running' && parentOf(item) === null);
+        const tool = conversation.findLast(
+            (item): item is ChatToolItem => item.kind === 'tool' && item.state === 'running' && parentOf(item) === null && todosOf(item) === null
+        );
 
         rows.push({ kind: 'working', id: `working-${turnId}`, startedAt: turn?.createdAt ?? Date.now(), ...(tool === undefined ? {} : { tool }) });
     }
@@ -721,11 +774,13 @@ function deriveSettledTurn(
     const rows = openingRows(turnId, turn, previousSelection, underMessages);
     const conversation = chunkItems.filter((item) => item.kind !== 'turn');
 
+    const todos = todosRowOf(conversation, false, options, trace);
+
     // Steering, by a person or a message of another node, splits the conversation inside a turn. Earlier responses keep their place above it.
     const lastInput = conversation.findLastIndex((item) => item.kind === 'user' || (item.kind === 'note' && item.message !== undefined));
-    rows.push(...shownRows(rowsForItems(conversation.slice(0, lastInput + 1), options, children, trace), options));
+    rows.push(...shownRows(rowsForItems(conversation.slice(0, lastInput + 1), todos, options, children, trace), options));
     const rest = conversation.slice(lastInput + 1);
-    const work = rowsForItems(rest, options, children, trace);
+    const work = rowsForItems(rest, todos, options, children, trace);
     // The closing answer stays visible; the work after the last input folds behind the label.
     // A turn the machine ended mid-call has no closing answer, but what it last said is still the most a person can read of it.
     const cutShort = turn.state === 'aborted' && abortedByMachine(turn, chunkItems);
@@ -748,6 +803,7 @@ function deriveSettledTurn(
         (row.kind === 'note' && row.stays === true) ||
         isImageRow(row) ||
         row.kind === 'compaction' ||
+        row.kind === 'todos' ||
         row.kind === 'subagent' ||
         (row.kind === 'workflow' && row.tool.state === 'running');
 
@@ -759,7 +815,8 @@ function deriveSettledTurn(
 
     if (hidden.length > 0) {
         const tools = rest.filter(
-            (item): item is ChatToolItem => item.kind === 'tool' && parentOf(item) === null && handbackReportOf(item) === null && !isImageGeneration(item)
+            (item): item is ChatToolItem =>
+                item.kind === 'tool' && parentOf(item) === null && handbackReportOf(item) === null && !isImageGeneration(item) && todosOf(item) === null
         );
 
         rows.push({
@@ -956,7 +1013,8 @@ export function createTimelineDeriver(): (items: ChatThreadItem[], options: Time
 
         for (const chunk of chunksByTurn(items)) {
             if (chunk.turnId === null) {
-                const kept = keepChunkRows(shownRows(rowsForItems(chunk.items, options, children), options), uncachedById);
+                const todos = todosRowOf(chunk.items, options.running === true, options);
+                const kept = keepChunkRows(shownRows(rowsForItems(chunk.items, todos, options, children), options), uncachedById);
 
                 for (const row of kept) {
                     nextUncached.set(row.id, row);

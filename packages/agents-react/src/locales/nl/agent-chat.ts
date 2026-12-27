@@ -251,6 +251,20 @@ export default {
             showResult: 'Resultaat tonen',
             hideResult: 'Resultaat verbergen'
         },
+        todos: {
+            title: 'Te doen',
+            progress: '{{done}} van {{total}} klaar',
+            done_one: '{{count}} klaar',
+            done_other: '{{count}} klaar',
+            more_one: 'Nog {{count}}',
+            more_other: 'Nog {{count}}',
+            state: {
+                open: 'Te doen',
+                active: 'Bezig',
+                paused: 'Hier gestopt',
+                done: 'Klaar'
+            }
+        },
         task: {
             named: '{{model}}: {{title}}',
             running: 'Bezig',

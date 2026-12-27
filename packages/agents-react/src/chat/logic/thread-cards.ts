@@ -30,6 +30,7 @@ function rowTime(row: TimelineRow): number | null {
         case 'work':
         case 'work-live':
         case 'workflow':
+        case 'todos':
             return row.tool.createdAt;
         case 'work-group':
             return row.tools[0]?.createdAt ?? null;

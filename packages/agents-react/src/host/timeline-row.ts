@@ -29,6 +29,12 @@ export interface SubagentBranch {
     expanded: boolean;
 }
 
+/* A step of the to-do list an agent keeps for itself. */
+export interface TodoItem {
+    text: string;
+    state: 'open' | 'active' | 'done';
+}
+
 /* The branch the turn started on was not the one it ended on, so its diff also holds what came in with the move. */
 export interface BaseMoved {
     from: string;
@@ -51,6 +57,8 @@ export type TimelineRow =
     // `look` is set when every call is a run of that look and the summary is its sentence.
     | { kind: 'work-group'; id: string; tools: ChatToolItem[]; summary: string; expanded: boolean; look?: Look }
     | { kind: 'work-live'; id: string; tool: ChatToolItem }
+    // The agent's own to-do list, one per turn, as its last update left it; `tool` is the call that began it. `toggleId` opens or closes it.
+    | { kind: 'todos'; id: string; tool: ChatToolItem; todos: TodoItem[]; running: boolean; expanded: boolean; toggleId: string }
     // The latest thought of a running turn, repeated over the image generation it led to; `at` is when that call began.
     | { kind: 'live-thought'; id: string; item: ChatThinkingItem; at: number }
     // A Workflow call the machine reports phases and agents for, drawn with them under it.

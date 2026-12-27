@@ -18,6 +18,7 @@ The timeline fills its parent and scrolls on its own. Every flex parent down to 
 
 - Consecutive tool calls fold into one line ("Read 2 files"). A finished turn folds behind its duration and a summary. A turn that failed before it said anything keeps its last error in sight.
 - The files a turn changed gather in one card under its reply. A subagent's work hangs under its row.
+- The to-do list an agent keeps during a turn is one card, where the agent began it, that follows every change. It stays in sight after the turn and closes once every step is done. A long list folds the finished steps and the ones further on. An agent without a list gets no card. Codex and the agents on [ACP](/agents/acp) report one.
 - A page an agent published stands above its reply when the host draws [visuals](/agents-react/chat/visuals).
 - A folded thought shows its heading. While a turn runs, its latest thought stands over the call it led to.
 - An unknown tool draws with a wrench and the first string of its input.
@@ -147,11 +148,13 @@ The thread has no find of its own. The host's `useTimelineFind(options)` gets th
 
 ## Rows
 
-The `Timeline` draws each `TimelineRow` itself. These rows are exported from `@adecore/agents-react/chat/ui`: `ReportRow`, `NoteRow`, `AgentTurnRow`, `CompactionRow`, `WorkRow`, `WorkGroupRow`, `WorkingRow`, `TaskRow`, `WorkflowRow` and `ForksRow`. `TaskRowHead` is the line of a `TaskRow` alone, for a host that draws a task's row itself (`useTaskRow`). A workflow's agent line is exported as `WorkflowAgentLine`, for a column of phases of your own ([subagents](/agents-react/chat/subagents#workflows)). `deriveTimelineRows(items, options)` turns items into rows as the timeline does.
+The `Timeline` draws each `TimelineRow` itself. These rows are exported from `@adecore/agents-react/chat/ui`: `ReportRow`, `NoteRow`, `AgentTurnRow`, `CompactionRow`, `WorkRow`, `WorkGroupRow`, `WorkingRow`, `TaskRow`, `TodosRow`, `WorkflowRow` and `ForksRow`. `TaskRowHead` is the line of a `TaskRow` alone, for a host that draws a task's row itself (`useTaskRow`). A workflow's agent line is exported as `WorkflowAgentLine`, for a column of phases of your own ([subagents](/agents-react/chat/subagents#workflows)). `deriveTimelineRows(items, options)` turns items into rows as the timeline does.
 
 <Demo src="agents/rows" />
 
 `WorkRow` takes an optional `icon`, `label` and `failed` to name a call in your own words. `toolSummary(name, input)` from `@adecore/agents-react/chat` is the one line that says what a call is about: the command, the file or the pattern.
+
+`TodosRow({ todos, running, expanded, onToggle })` draws a to-do list of `TodoItem`s, each a `text` and a `state` (`open`, `active` or `done`). With `running` false the active step shows a pause instead of a spinner. `todosOf(tool)` from `@adecore/agents-react/chat` reads the list out of a tool call, for a line of your own that says which step an agent is on. It returns `null` for a call that holds none.
 
 A subagent's row is a `SubagentBranch`: its item, the work the thread kept of it, and the agents it opened in turn. The changed files of a turn note it when the turn ended on another branch than it started on, so its diff also holds what came in with the move. `handbackReportOf(item)` returns the report a subagent's handback call carries, or `null` for any other item.
 

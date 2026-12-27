@@ -98,6 +98,8 @@ export function messageTextOf(row: TimelineRow): string | null {
 
             return outputs.length > 0 ? outputs.join('\n\n') : null;
         }
+        case 'todos':
+            return row.todos.map((todo) => `[${todo.state === 'done' ? 'x' : ' '}] ${todo.text}`).join('\n');
         case 'subagent':
             return row.item.result ?? row.item.summary ?? null;
         case 'note':

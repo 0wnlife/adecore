@@ -170,6 +170,7 @@ export function turnIdOfRow(row: TimelineRow): string | null {
         case 'work':
         case 'work-live':
         case 'workflow':
+        case 'todos':
             return row.tool.turnId;
         case 'work-group':
             return row.tools[0]?.turnId ?? null;

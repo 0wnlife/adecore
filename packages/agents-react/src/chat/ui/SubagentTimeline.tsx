@@ -93,6 +93,7 @@ export function SubagentTimeline({
         expandedTurns: NO_TURNS,
         expandedSubagents: subagents.ids,
         activeTurnId: null,
+        running: state.live,
         commandLooks,
         toolLooks,
         hideTools
