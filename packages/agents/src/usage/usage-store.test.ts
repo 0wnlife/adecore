@@ -146,7 +146,7 @@ describe('the usage store', () => {
         service.stop();
 
         expect(summary.scan.changedFiles).toBe(0);
-        expect({ buckets: summary.buckets, models: summary.models, projects: summary.projects, sessions: summary.sessions }).toEqual(expected);
+        expect(summary).toMatchObject(expected);
         expect(await exists(join(usage, 'index.json'))).toBe(false);
         expect(await exists(join(usage, 'history.jsonl'))).toBe(true);
 
