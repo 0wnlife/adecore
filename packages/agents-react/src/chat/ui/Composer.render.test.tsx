@@ -33,7 +33,7 @@ import { useUsageStore } from '../../state/usage';
 import { ChatTransportError } from '../../transport';
 import { stepEffortFromComposer } from '../composer-effort';
 import type { ChatSendAnswer } from '../composer-send';
-import { DRAFT_WRITE_DELAY_MS, EMPTY_DRAFT, offerDraft, readDraft, writeDraft } from '../drafts';
+import { DRAFT_WRITE_DELAY_MS, EMPTY_DRAFT, listenDrafts, offerDraft, readDraft, setDraft, writeDraft } from '../drafts';
 import { readChatPreferences, rememberChatPreferences } from '../preferences';
 import { closeQueuedEdit } from '../queued-edit';
 import { renderTracker } from '../render-harness.fixture.test';
@@ -2025,6 +2025,18 @@ describe('the queue', () => {
             expect(composer.page.host.querySelector('[data-editing]')).toBeNull();
         });
 
+        test('a draft set from outside waits under the message that is open', async () => {
+            const { composer } = await mountEditing();
+            await composer.type('Typed');
+            await composer.click(composer.byLabel('Edit')!);
+            await settle();
+            await act(async () => setDraft(CHAT, { ...EMPTY_DRAFT, text: 'From elsewhere' }));
+            expect(composer.text()).toBe('First');
+
+            await composer.press('Escape');
+            expect(composer.text()).toBe('From elsewhere');
+        });
+
         test('a message that went out meanwhile keeps the new text in the draft', async () => {
             const { composer } = await mountEditing(null);
             await composer.click(composer.byLabel('Edit')!);
@@ -2983,6 +2995,23 @@ describe('pictures named in the text', () => {
 
             expect(read(composer)).toBe('see {a.png 1}\n\nCompare with [Image #1]');
             expect(strip(composer)).toEqual([['1']]);
+        });
+
+        test('a draft set from outside takes the place of what the box holds, and only what is typed after it is heard', async () => {
+            const composer = await mount();
+            await composer.type('old ');
+            const heard: string[] = [];
+            const stop = listenDrafts((_, draft) => heard.push(draft.text));
+            await act(async () => setDraft(CHAT, { ...EMPTY_DRAFT, text: 'From elsewhere' }));
+            await settle();
+
+            expect(composer.text()).toBe('From elsewhere');
+            expect(readDraft(CHAT).text).toBe('From elsewhere');
+            expect(heard).toEqual([]);
+
+            await composer.type('!');
+            stop();
+            expect(heard).toEqual([composer.text()]);
         });
 
         test('a stashed prompt put back names nothing, and the picture the draft held keeps its pill', async () => {

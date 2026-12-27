@@ -14,7 +14,21 @@ export type { ProjectChat, Referable, ReferableKind, Referables } from '../host/
 export { REFERENCE_ICONS } from './ui/reference-icons';
 export { type ChatSendAnswer, type ChatSendOutcome, failedSendOutcome, sendFromComposer } from './composer-send';
 export { stepEffortFromComposer } from './composer-effort';
-export { EMPTY_DRAFT, useDrafts, readDraft, writeDraft, offerDraft } from './drafts';
+export {
+    EMPTY_DRAFT,
+    isEmptyDraft,
+    useDrafts,
+    readDraft,
+    writeDraft,
+    setDraft,
+    listenDrafts,
+    offerDraft,
+    joinDrafts,
+    packDraft,
+    unpackDraft,
+    type ChatDraft,
+    type PackedDraft
+} from './drafts';
 export { stripAnsi } from './logic/ansi';
 
 export {

@@ -9,6 +9,7 @@ import {
     joinDraftText,
     readDraft,
     takeDraftOffers,
+    takeDraftReplacements,
     writeDraft,
     writeDraftSoon,
     type ChatDraft,
@@ -273,6 +274,23 @@ export function useComposerDraft(chatId: string, inputRef: RefObject<ComposerInp
                 inputRef.current?.focus();
             }),
         [chatId, inputRef]
+    );
+
+    // Storage has it already. The focus stays where it is: a person may be typing somewhere else when it comes.
+    useEffect(
+        () =>
+            takeDraftReplacements(chatId, (next) => {
+                if (busy.current.editsQueued) {
+                    setState((current) => (current.editing === null ? current : { ...current, editing: { ...current.editing, before: next } }));
+
+                    return;
+                }
+
+                generationNow.current += 1;
+                const generation = generationNow.current;
+                setState((current) => ({ ...current, draft: next, generation, version: current.version + 1 }));
+            }),
+        [chatId]
     );
 
     useEffect(
