@@ -292,6 +292,7 @@ export default {
             keepMine: 'Keep mine',
             compare: 'Compare',
             compareTitle: 'Row {{row}}',
+            compareMore: 'Show more',
             theirs: 'Theirs',
             mine: 'Mine'
         },

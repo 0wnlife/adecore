@@ -292,6 +292,7 @@ export default {
             keepMine: 'Mijn waarde houden',
             compare: 'Vergelijken',
             compareTitle: 'Rij {{row}}',
+            compareMore: 'Meer tonen',
             theirs: 'Hun waarde',
             mine: 'Mijn waarde'
         },

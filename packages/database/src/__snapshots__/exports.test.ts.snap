@@ -71,6 +71,7 @@ exports[`the public API . exports these names 1`] = `
   "type SchemaChange",
   "type SelectionAction",
   "type SelectionOrigin",
+  "type SelectionText",
   "type SortDirection",
   "type StructureViewProps",
   "type TableDesignerProps",

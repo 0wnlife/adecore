@@ -333,16 +333,30 @@ describe('the pending changes and the selection of a TableView', () => {
         expect(findAll('button').some((button) => button.textContent!.startsWith('Submit'))).toBe(false);
     });
 
-    test('drop a cell editor still open when another page comes, rather than write it to a row of that page', async () => {
+    test('stay while a person types in a cell, and leave the jump to a last page that was still being counted', async () => {
         const count = holdMethod(recorded.transport, 'count');
         await show(count.transport);
         await pickFromMore(/^Last page/);
         await startEdit('person 1', 'Ada');
         await count.release();
 
-        await waitFor(() => expect(cellWith('person 1001')).toBeDefined());
-        expect(findAll('[role=gridcell] input')).toEqual([]);
-        expect(findAll('[role=gridcell]').some((cell) => cell.textContent === 'Ada')).toBe(false);
+        expect((find('[role=gridcell] input') as HTMLInputElement).value).toBe('Ada');
+        expect(recorded.of('rows').map((request) => request.params.offset)).toEqual([0]);
+    });
+
+    test('stay while a person types in a cell as an import finishes, and offer a reload', async () => {
+        recorded.respond('sample', () => ({ columns: ['name'], rows: [['Ada']] }));
+        recorded.respond('import', () => ({ rows: 1, elapsedMs: 0 }));
+        const imported = holdMethod(recorded.transport, 'import');
+        await show(imported.transport, {}, { files: { save: () => Promise.resolve(null), open: () => Promise.resolve('/tmp/people.csv') } });
+
+        await pickFromMore('Import from file');
+        await click(await waitFor(() => byText('[role=dialog] button', 'Import')));
+        await startEdit('person 1', 'Ada');
+        await imported.release();
+
+        await waitFor(() => expect(document.body.textContent).toContain('The table changed. Reload to see it.'));
+        expect((find('[role=gridcell] input') as HTMLInputElement).value).toBe('Ada');
     });
 
     test('take no edits and no new rows while a submit runs', async () => {

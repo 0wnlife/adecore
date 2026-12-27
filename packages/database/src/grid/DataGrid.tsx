@@ -39,7 +39,7 @@ import { assignRef } from '../assign-ref.ts';
 import { useNumberNotation } from '../client-context.ts';
 import { type NumberNotation } from '../number-notation.ts';
 import type { EditValue, Value } from '../protocol/index.ts';
-import type { CopyFormat, GridSelection, SelectionAction } from '../selection-action.ts';
+import type { CopyFormat, GridSelection, SelectionAction, SelectionText } from '../selection-action.ts';
 import type { SqlTarget } from '../sql.ts';
 import { useDatabaseResources } from '../use-database-resources.ts';
 import { usePopupPress } from '../use-popup-press.ts';
@@ -54,7 +54,7 @@ import { NO_COLUMN_SELECTION, selectColumn, shownSelection, type ColumnSelection
 import { displayOrder, hideColumn, pinnedCount, showAllColumns, togglePin, type ColumnView } from './column-view.ts';
 import { copyFormatsFor, formatCopy } from './copy-formats.ts';
 import { CopyAsMenu } from './CopyAsMenu.tsx';
-import { columnNotation, cellView, copyTextOf, isPreview, type CellView, type Shown } from './display.ts';
+import { columnNotation, cellView, copyTextOf, isPreview, type CellView } from './display.ts';
 import { draftOf, parseDraft } from './edit-value.ts';
 import { parseEnumType } from './enum-type.ts';
 import { GridHeaderCell, type HeaderActions } from './GridHeaderCell.tsx';
@@ -78,7 +78,7 @@ import { moveFocus, type CellPosition, type NavigationKey } from './navigation.t
 import { pasteWrites } from './paste.ts';
 import { sortStateOf, type GridSort } from './sort.ts';
 import type { ColumnRequest, FocusedCell, FocusRequest, GridColumn, GridMenuContext, GridRow } from './types.ts';
-import { loadWholeCells, previewsNotice } from './whole-cells.ts';
+import { loadWholeCells, previewsNotice, type WholeCells } from './whole-cells.ts';
 
 export interface DataGridProps {
     columns: readonly GridColumn[];
@@ -134,6 +134,12 @@ export interface DataGridProps {
     empty?: ReactNode;
     className?: string;
     ref?: Ref<HTMLDivElement>;
+}
+
+/* What a copy takes: rows that need not stand together, and columns by index in the order drawn. */
+interface Taken {
+    readonly rows: readonly GridRow[];
+    readonly columns: readonly number[];
 }
 
 interface MenuTarget {
@@ -242,6 +248,8 @@ export function DataGrid({
     const [focused, setFocused] = useState<CellPosition | null>(null);
     const [rangeAnchor, setRangeAnchor] = useState<CellPosition | null>(null);
     const [columnSelection, setColumnSelection] = useState<ColumnSelection>(NO_COLUMN_SELECTION);
+    // Whether a person last picked rows, which need not stand together, or cells. It decides what a copy takes.
+    const [rowsPicked, setRowsPicked] = useState(false);
     const [menuTarget, setMenuTarget] = useState<MenuTarget | null>(null);
     const [menuVersion, setMenuVersion] = useState(pageVersion);
     const [editing, setEditing] = useState<CellEdit | null>(null);
@@ -460,12 +468,14 @@ export function DataGrid({
     };
 
     const pickColumn = (column: number, click = { shiftKey: false, mod: false }): void => {
+        setRowsPicked(false);
         setColumnSelection((now) => selectColumn(now, order, column, click));
         setRangeAnchor(null);
     };
 
     /* With `extend` the range grows from where it started; otherwise the cell stands alone. */
     const focusAt = (position: CellPosition, extend = false): void => {
+        setRowsPicked(false);
         setColumnSelection(NO_COLUMN_SELECTION);
         setRangeAnchor(extend && focusCell !== null ? (anchorCell ?? focusCell) : null);
         setFocused(position);
@@ -633,9 +643,7 @@ export function DataGrid({
         pasteText(event.clipboardData.getData('text/plain'));
     };
 
-    const wholeCellsOf = async (top: number, bottom: number, indexes: readonly number[]): Promise<readonly (readonly Shown[])[]> => {
-        const shown = rows.slice(top, bottom + 1);
-
+    const wholeCellsOf = async (shown: readonly GridRow[], indexes: readonly number[]): Promise<WholeCells> => {
         const whole = await loadWholeCells(
             shown.map((row) => indexes.map((index) => row.cells[index] ?? null)),
             loadValue === undefined ? undefined : (row, column) => loadValue(shown[row]!.key, indexes[column]!)
@@ -647,29 +655,44 @@ export function DataGrid({
             onNotice?.(notice);
         }
 
-        return whole.rows;
+        return whole;
     };
 
-    const blockText = async ({ top, bottom, columns: picked }: RangeBlock, format: CopyFormat): Promise<string> =>
-        formatCopy(format, {
-            columns: picked.map((index) => ({ name: columns[index]!.name, kind: columns[index]!.kind })),
-            rows: await wholeCellsOf(top, bottom, picked),
+    /* The rows and columns a copy takes: the picked rows whole, else the block of cells. */
+    const pickedRows = rowsPicked ? rows.filter((row) => selection.has(row.key)) : [];
+
+    const taken: Taken | null =
+        pickedRows.length > 0 && order.length > 0
+            ? { rows: pickedRows, columns: order }
+            : block === null
+              ? null
+              : { rows: rows.slice(block.top, block.bottom + 1), columns: block.columns };
+
+    const textOf = async (cells: Taken, format: CopyFormat): Promise<SelectionText> => {
+        const whole = await wholeCellsOf(cells.rows, cells.columns);
+
+        const text = formatCopy(format, {
+            columns: cells.columns.map((index) => ({ name: columns[index]!.name, kind: columns[index]!.kind })),
+            rows: whole.rows,
             target: sqlTarget
         });
 
+        return { text, previews: whole.previews };
+    };
+
     const copyAs = async (format: CopyFormat): Promise<void> => {
-        if (block !== null) {
-            await copyText(await blockText(block, format));
+        if (taken !== null) {
+            await copyText((await textOf(taken, format)).text);
         }
     };
 
     const gridSelection: GridSelection | null =
-        block === null || selectionAction === undefined
+        taken === null || selectionAction === undefined
             ? null
             : {
-                  columns: block.columns.map((index) => ({ name: columns[index]!.name, type: columns[index]!.type, kind: columns[index]!.kind })),
-                  rowCount: block.bottom - block.top + 1,
-                  text: (format, { maxRows = Infinity } = {}) => blockText({ ...block, bottom: Math.min(block.bottom, block.top + maxRows - 1) }, format)
+                  columns: taken.columns.map((index) => ({ name: columns[index]!.name, type: columns[index]!.type, kind: columns[index]!.kind })),
+                  rowCount: taken.rows.length,
+                  text: (format, { maxRows = Infinity } = {}) => textOf({ ...taken, rows: taken.rows.slice(0, maxRows) }, format)
               };
 
     const runSelectionAction = (): void => {
@@ -680,23 +703,25 @@ export function DataGrid({
         }
     };
 
-    const copyOne = async (row: number, column: number): Promise<void> => {
-        const [cells] = await wholeCellsOf(row, row, [column]);
-        await copyText(copyTextOf(cells?.[0] ?? null));
+    const copyOne = async (row: GridRow, column: number): Promise<void> => {
+        const whole = await wholeCellsOf([row], [column]);
+        await copyText(copyTextOf(whole.rows[0]?.[0] ?? null));
     };
 
     /* One cell copies as it reads; a block copies as TSV, which a spreadsheet pastes into cells. */
     const copyRange = (): void => {
-        if (block !== null && block.top === block.bottom && block.columns.length === 1) {
-            void copyOne(block.top, block.columns[0]!);
+        if (taken !== null && taken.rows.length === 1 && taken.columns.length === 1) {
+            void copyOne(taken.rows[0]!, taken.columns[0]!);
         } else {
             void copyAs('tsv');
         }
     };
 
     const copyCell = (): void => {
-        if (menuCell !== null && rows[menuCell.row] !== undefined) {
-            void copyOne(menuCell.row, menuCell.column);
+        const row = menuCell === null ? undefined : rows[menuCell.row];
+
+        if (menuCell !== null && row !== undefined) {
+            void copyOne(row, menuCell.column);
         }
     };
 
@@ -704,6 +729,7 @@ export function DataGrid({
         const all = fullRect(rows.length, order.length);
 
         if (all !== null) {
+            setRowsPicked(false);
             setColumnSelection(NO_COLUMN_SELECTION);
             setRangeAnchor(fromDisplay({ row: all.top, column: all.left }));
             setFocused(fromDisplay({ row: all.bottom, column: all.right }));
@@ -722,9 +748,13 @@ export function DataGrid({
 
         rowPick.current = { anchor: result.anchor, range: result.range };
         setSelection(new Set(result.keys));
+        setRowsPicked(true);
+        setColumnSelection(NO_COLUMN_SELECTION);
 
-        if (gesture !== 'toggle' && order.length > 0) {
-            setColumnSelection(NO_COLUMN_SELECTION);
+        if (gesture === 'toggle') {
+            // The block of an earlier pick would stay drawn over rows that are not picked any more.
+            setRangeAnchor(null);
+        } else if (order.length > 0) {
             setRangeAnchor({ row: keys.indexOf(result.anchor ?? key), column: order[order.length - 1]! });
             setFocused({ row: index, column: order[0]! });
         }
@@ -824,13 +854,16 @@ export function DataGrid({
 
     const dragTo = (position: CellPosition): void => {
         if (dragging.current && dragOrigin.current !== null) {
+            setRowsPicked(false);
             setRangeAnchor(dragOrigin.current);
             setFocused(position);
         }
     };
 
     const openCellMenu = (position: CellPosition): void => {
-        if (!blockHolds(position)) {
+        if (blockHolds(position)) {
+            setRowsPicked(false);
+        } else {
             focusAt(position);
         }
 
@@ -844,6 +877,7 @@ export function DataGrid({
             selectRowAt(index, 'only');
         }
 
+        setRowsPicked(true);
         setMenuTarget({ row: index, column: null });
     };
 
@@ -1050,7 +1084,7 @@ export function DataGrid({
                             {t('grid.copyValue')}
                             <Kbd shortcut={EDIT_SHORTCUTS.copy} />
                         </ContextMenu.Item>
-                        <CopyAsMenu disabled={block === null} formats={copyFormatsFor(sqlTarget)} onCopy={(format) => void copyAs(format)} />
+                        <CopyAsMenu disabled={taken === null} formats={copyFormatsFor(sqlTarget)} onCopy={(format) => void copyAs(format)} />
                         {selectionAction !== undefined && gridSelection !== null && (
                             <ContextMenu.Item onClick={runSelectionAction}>
                                 {selectionAction.icon !== undefined && <Icon icon={selectionAction.icon} size={14} />}

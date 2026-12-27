@@ -5,13 +5,20 @@ import type { ResultColumn } from './protocol/index.ts';
 /* What Copy as writes, and what an app may ask of a selection. */
 export type CopyFormat = 'tsv' | 'csv' | 'json' | 'sql' | 'list';
 
+/* A selection written out. */
+export interface SelectionText {
+    readonly text: string;
+    /* How many values are cut off in it: the whole value could not be loaded, or all of them together are too large. */
+    readonly previews: number;
+}
+
 /* The cells a person selected, as the grid shows them, edits that are not submitted included. */
 export interface GridSelection {
     /* The columns the selection covers, in the order drawn. */
     readonly columns: readonly ResultColumn[];
     readonly rowCount: number;
-    /* The cells in one of the formats of Copy as, with a value that is only a preview loaded whole. `maxRows` stops after that many rows. */
-    text(format: CopyFormat, options?: { readonly maxRows?: number }): Promise<string>;
+    /* The cells in one of the formats of Copy as, with a value that is only a preview loaded whole where the view can. `maxRows` stops after that many rows. */
+    text(format: CopyFormat, options?: { readonly maxRows?: number }): Promise<SelectionText>;
 }
 
 /* Something an app does with a selection, drawn under Copy as and run by its shortcut while the grid has the focus. */

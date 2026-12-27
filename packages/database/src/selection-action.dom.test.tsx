@@ -101,8 +101,8 @@ describe("the app's action on what is selected in a database view", () => {
         });
 
         if (selection.kind === 'rows') {
-            expect(await selection.text('csv')).toBe('id,name\r\n1,Ada\r\n2,"Grace, H."');
-            expect(await selection.text('csv', { maxRows: 1 })).toBe('id,name\r\n1,Ada');
+            expect(await selection.text('csv')).toEqual({ text: 'id,name\r\n1,Ada\r\n2,"Grace, H."', previews: 0 });
+            expect((await selection.text('csv', { maxRows: 1 })).text).toBe('id,name\r\n1,Ada');
         }
     });
 
@@ -128,7 +128,28 @@ describe("the app's action on what is selected in a database view", () => {
         await waitFor(() => expect(findAll('[role=gridcell]')[0]!.textContent).toBe('2'));
 
         const { selection } = taken[0]!;
-        expect(selection.kind === 'rows' && (await selection.text('csv'))).toBe('id,name\r\n1,Customer 1');
+        expect(selection.kind === 'rows' && (await selection.text('csv')).text).toBe('id,name\r\n1,Customer 1');
+    });
+
+    test('takes the picked rows, also when they stand apart, and not one that was taken out again', async () => {
+        const grid = await showTable(action);
+        const pick = (row: number, init = {}): Promise<void> => click(findAll('[role=rowheader]')[row]!, init);
+
+        await pick(0);
+        await pick(2, MOD);
+        await contextMenu(findAll('[role=rowheader]')[2]!);
+        await click(byText('[role=menuitem]', /^Hand over 2 rows/));
+
+        await pick(0, MOD);
+        await press(grid, 'k', { ...MOD, altKey: true, code: 'KeyK' });
+
+        // A cell a person goes to after that is a selection of its own.
+        await press(grid, 'ArrowDown');
+        await press(grid, 'k', { ...MOD, altKey: true, code: 'KeyK' });
+
+        const texts = await Promise.all(taken.map(({ selection }) => (selection.kind === 'rows' ? selection.text('csv') : null)));
+        expect(texts.slice(0, 2).map((found) => found?.text)).toEqual(['id,name\r\n1,Ada\r\n3,', 'id,name\r\n3,']);
+        expect(taken[2]!.selection).toMatchObject({ rowCount: 1, columns: [COLUMNS[0]!] });
     });
 
     test('runs from its shortcut on the selection, next to the focused cell', async () => {
@@ -162,6 +183,21 @@ describe("the app's action on what is selected in a database view", () => {
         await click(byText('[role=menuitem]', /^Hand over 1 rows/));
 
         expect(taken[0]!.selection).toMatchObject({ kind: 'rows', origin: { kind: 'statement', sql: 'SELECT * FROM customers', schema: 'main' } });
+    });
+
+    test('keeps the schema a result was made in, and says which of its values are cut off', async () => {
+        recorded.onExecute((sql) => [
+            { kind: 'rows', sql, columns: COLUMNS, rows: [[7, { kind: 'longText', preview: 'Lin', length: 70_000 }]], hasMore: false, elapsedMs: 0 }
+        ]);
+        await run('SELECT * FROM customers');
+        await waitFor(() => expect(findAll('[role=gridcell]').length).toBeGreaterThan(0));
+        await mounted!.rerender(<QueryConsole connection={connection} schema="other" />);
+        await contextMenu(findAll('[role=gridcell]')[1]!);
+        await click(byText('[role=menuitem]', /^Hand over 1 rows/));
+
+        const { selection } = taken[0]!;
+        expect(selection).toMatchObject({ origin: { schema: 'main' } });
+        expect(selection.kind === 'rows' && (await selection.text('json')).previews).toBe(1);
     });
 
     test('takes the error of a statement together with its SQL', async () => {

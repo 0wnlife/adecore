@@ -8,6 +8,7 @@ import {
     markDeleted,
     pendingCount,
     removeInsert,
+    dropEdits,
     revertRow,
     revertRows,
     rowKeyOf,
@@ -79,6 +80,8 @@ describe('setEdit', () => {
         expect(setEdit(emptyPending, 1, 'bio', null, cut).edits).toEqual({ 1: { bio: null } });
 
         // Once an edit is reverted, the next one starts from what is read then.
+        expect(revertRow(edited, 1)).toEqual(emptyPending);
+        expect(dropEdits(edited, 1, ['bio'])).toEqual(emptyPending);
         const again = setEdit(revertRow(edited, 1), 1, 'bio', 'mine', cut);
         expect(again.originals).toEqual({});
     });

@@ -216,6 +216,8 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
     // What changed since the page on screen was read. It stays until another page is there, since a reload may fail.
     const [outside, setOutside] = useState<OutsideChange | null>(null);
     const [updated, setUpdated] = useState<{ name: string; at: number } | null>(null);
+    // Who changed the shape the next page shows. It says so only once that page is there, since the reload may fail.
+    const [reloadedFor, setReloadedFor] = useState<{ name: string; at: number } | null>(null);
     // The rows a person still has to choose for, those they chose for, and the edits they were found in: another edit makes them old.
     const [conflicts, setConflicts] = useState<{ rows: readonly EditConflict[]; settled: readonly EditConflict[]; pending: PendingChanges } | null>(null);
     const [discard, setDiscard] = useState<{ reloads: boolean; run(): void } | null>(null);
@@ -245,6 +247,8 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
         setPending(emptyPending);
         setSelected(NO_KEYS);
         setOutside(null);
+        setUpdated(reloadedFor);
+        setReloadedFor(null);
     }
 
     const readOnlyReason = readOnlyReasonOf(connection, structure, t);
@@ -258,7 +262,12 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
     );
 
     const changeCount = pendingCount(pending);
-    const unsaved = changeCount + drafts.length;
+    const draftRow = drafts[0] === undefined ? null : parseRowKey(drafts[0].rowKey);
+    // The drafts are of one row, which counts once, and not again when it has changes already.
+    const draftCount = draftRow?.kind === 'loaded' && pending.edits[draftRow.index] === undefined && !pending.deletes.has(draftRow.index) ? 1 : 0;
+    const unsaved = changeCount + draftCount;
+
+    const isTyping = (): boolean => typing.current.grid || typing.current.record;
 
     /* A count that is under way would bring back a total from before what happened, and a jump to the last page with it. */
     const forgetCount = (): void => {
@@ -282,7 +291,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
             forgetCount();
 
             // The grid took edits while the file was picked and read, and a reload would move the rows under them.
-            if (unsaved === 0) {
+            if (unsaved === 0 && !isTyping()) {
                 tablePage.reload();
             } else {
                 outsideChanges.current++;
@@ -339,8 +348,8 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
         tablePage.expireStructure();
         setOutside((now) => addOutsideChange(now, 'schema', change, Date.now()));
 
-        if (unsaved === 0 && !typing.current.grid && !typing.current.record) {
-            setUpdated(change.by === undefined ? null : { name: change.by.name, at: Date.now() });
+        if (unsaved === 0 && !isTyping()) {
+            setReloadedFor(change.by === undefined ? null : { name: change.by.name, at: Date.now() });
             tablePage.reload();
         }
     });
@@ -492,7 +501,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
         guard(() => {
             forgetCount();
             setFailure(null);
-            setUpdated(null);
+            setReloadedFor(null);
             tablePage.expireStructure();
             tablePage.reload();
         }, true);
@@ -517,7 +526,9 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
         setCounting(true);
 
         try {
-            const total = await session.count(schema, table, applied.where || undefined, { signal: controller.signal });
+            // After a filter failed, the page on screen is still that of the one before.
+            const where = tablePage.error === null ? applied.where : (page?.where ?? applied.where);
+            const total = await session.count(schema, table, where || undefined, { signal: controller.signal });
 
             if (!controller.signal.aborted) {
                 setCounted(total);
@@ -537,8 +548,12 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
         return null;
     };
 
-    // A count can take long, so the jump goes by the pending changes and the page size there are once it arrives.
-    const showLastPage = useStableCallback((total: number): void => goToPage(lastPageOffset(total, pageSize)));
+    // A count can take long, so the jump goes by the pending changes and the page size there are once it arrives. A person who started typing stays.
+    const showLastPage = useStableCallback((total: number): void => {
+        if (!isTyping()) {
+            goToPage(lastPageOffset(total, pageSize));
+        }
+    });
 
     const goToLast = async (): Promise<void> => {
         const total = counted ?? (await countRows());

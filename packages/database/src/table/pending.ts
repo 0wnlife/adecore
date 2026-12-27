@@ -88,12 +88,18 @@ export function markDeleted(pending: PendingChanges, rows: readonly number[]): P
     };
 }
 
+function withoutOriginals(pending: PendingChanges, row: number, columns: readonly string[]): PendingChanges['originals'] {
+    const dropped = new Set(columns.map((column) => originalKey(row, column)));
+
+    return Object.fromEntries(Object.entries(pending.originals).filter(([key]) => !dropped.has(key)));
+}
+
 export function revertRow(pending: PendingChanges, row: number): PendingChanges {
-    const { [row]: _dropped, ...edits } = pending.edits;
+    const { [row]: dropped = {}, ...edits } = pending.edits;
     const deletes = new Set(pending.deletes);
     deletes.delete(row);
 
-    return { ...pending, edits, deletes };
+    return { ...pending, edits, originals: withoutOriginals(pending, row, Object.keys(dropped)), deletes };
 }
 
 /* Drops the edits of these columns of one row and keeps its others. */
@@ -101,7 +107,11 @@ export function dropEdits(pending: PendingChanges, row: number, columns: readonl
     const { [row]: current = {}, ...others } = pending.edits;
     const kept = Object.entries(current).filter(([column]) => !columns.includes(column));
 
-    return { ...pending, edits: kept.length === 0 ? others : { ...others, [row]: Object.fromEntries(kept) } };
+    return {
+        ...pending,
+        edits: kept.length === 0 ? others : { ...others, [row]: Object.fromEntries(kept) },
+        originals: withoutOriginals(pending, row, columns)
+    };
 }
 
 export interface RowSelectionRefs {

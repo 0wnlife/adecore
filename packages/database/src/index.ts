@@ -49,7 +49,7 @@ export type { GridLayout } from './grid/column-layout.ts';
 export type { NumberNotation } from './number-notation.ts';
 export type { GridSort } from './grid/sort.ts';
 export type { FocusedCell, GridColumn, GridMenuContext, GridRow, GridRowState } from './grid/types.ts';
-export type { CopyFormat, GridSelection, SelectionAction } from './selection-action.ts';
+export type { CopyFormat, GridSelection, SelectionAction, SelectionText } from './selection-action.ts';
 export { QueryConsole, type QueryConsoleProps } from './console/QueryConsole.tsx';
 export type { QueryConsoleEditorHandle, QueryConsoleEditorProps, QueryConsoleRunScope } from './console/editor-slot.ts';
 export { runScopeOf } from './console/shortcuts.ts';

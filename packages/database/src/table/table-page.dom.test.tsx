@@ -190,6 +190,17 @@ describe('the page of a table', () => {
         expect(captured!.origin).toEqual({ kind: 'table', schema: 'main', table: 'customers' });
     });
 
+    test('counts the rows of the page on screen after another filter failed', async () => {
+        recorded.respond('rows', () => ({ ...pageOf([[1, 'Ada']]), hasMore: true }));
+        await refresh();
+        await waitFor(() => expect(cells()).toEqual(['1', 'Ada']));
+        fail('rows', 'The rows failed.');
+        await typeFilter('id > 1');
+        await waitFor(() => expect(text()).toContain('The rows failed.'));
+        await click(byLabel('Count rows'));
+        expect(recorded.of('count').map((request) => request.params.where)).toEqual([undefined]);
+    });
+
     test('is checked for a change that came in right before the submit, before the screen could say so', async () => {
         await edit('Ada', 'mine');
         recorded.respond('cell', () => ({ value: 'theirs' }));
@@ -507,6 +518,35 @@ describe('the page of a table', () => {
             expect(shown('Mine')).toBe(`…${'x'.repeat(200)}mine`);
         });
 
+        test('can be compared to its end, also when only the edit is long', async () => {
+            await showRows(cut);
+            recorded.respond('cell', () => ({ value: 'original' }));
+            await openField();
+            await type(editor(), `mine${'x'.repeat(150_000)}end`);
+            await apply();
+            await rowsChanged();
+            recorded.respond('cell', () => ({ value: 'theirs' }));
+            await submit();
+            await click(await waitFor(() => byText('button', 'Compare')));
+
+            const mine = (): string => find('[role=dialog] [aria-label="name, Mine"]').textContent!;
+            expect(mine()).toHaveLength(100_001);
+            await click(byText('[role=dialog] button', 'Show more'));
+            expect(mine()).toEndWith('end');
+            expect(findAll('[role=dialog] button').some((button) => button.textContent === 'Show more')).toBe(false);
+        });
+
+        test('counts as one edit with what was typed in it after it was applied', async () => {
+            await showRows(cut);
+            recorded.respond('cell', () => ({ value: 'cut-A' }));
+            await openField();
+            await type(editor(), 'mine\nstill');
+            await apply();
+            await type(editor(), 'mine\nand more');
+            await refresh();
+            expect(find('[role=dialog]').textContent).toContain('Discard your edit?');
+        });
+
         test('takes no other read of it for the value an edit started from', async () => {
             recorded.respond('structure', () => structureOf({ columns: customers.columns.map((column) => ({ ...column, nullable: true })) }));
             await showRows(pageOf([[1, { kind: 'longText', preview: 'long', length: 6 }]]));
@@ -516,7 +556,7 @@ describe('the page of a table', () => {
             await click(byText('[role=menuitem]', /^Set NULL/));
             await rowsChanged();
             recorded.respond('cell', () => ({ value: 'long B' }));
-            expect(await captured!.text('tsv')).toBe('long B');
+            expect((await captured!.text('tsv')).text).toBe('long B');
             await submit();
             await waitFor(() => expect(byText('button', 'Keep mine')).toBeDefined());
             expect(applied()).toEqual([]);

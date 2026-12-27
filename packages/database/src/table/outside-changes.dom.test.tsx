@@ -140,8 +140,21 @@ describe('a table that changes outside the view', () => {
         const before = reads();
         await shapeChanged();
         await waitFor(() => expect(reads()).toBe(before + 1));
-        expect(find('footer').textContent).toContain('Updated by Order totals');
+        await waitFor(() => expect(find('footer').textContent).toContain('Updated by Order totals'));
         expect(page()).not.toContain('changed this table');
+
+        await click(byLabel('Refresh'));
+        await waitFor(() => expect(find('footer').textContent).not.toContain('Updated by'));
+    });
+
+    test('calls the page updated only once the new shape is there', async () => {
+        recorded.respond('rows', () => {
+            throw new Error('The rows failed.');
+        });
+        await shapeChanged();
+        await waitFor(() => expect(page()).toContain('The rows failed.'));
+        expect(page()).toContain('Order totals changed this table.');
+        expect(find('footer').textContent).not.toContain('Updated by');
     });
 
     test('keeps the edits, counts them, and asks before a reload throws them away', async () => {

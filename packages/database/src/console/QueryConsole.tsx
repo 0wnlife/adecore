@@ -615,7 +615,7 @@ export function QueryConsole({
                             exporting={exporting}
                             engine={engine}
                             connection={connection}
-                            schema={activeSchema}
+                            schema={resultSchema}
                             valuePanelOpen={panelOpen}
                             onValuePanelOpenChange={setPanelOpen}
                             keys={keys}
