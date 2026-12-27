@@ -1246,3 +1246,54 @@ async fn an_export_sets_no_pragma() {
     )
     .await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_generated_key_moves_no_row_under_a_change_meant_for_another() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut client = Client::new();
+    let mut db = scenario_db(&mut client, &directory).await;
+    db.script("CREATE TABLE g (source INTEGER, id INTEGER GENERATED ALWAYS AS (source) STORED NOT NULL UNIQUE, name TEXT); INSERT INTO g (source, name) VALUES (1, 'A')")
+        .await;
+
+    let error = db
+        .error(
+            "apply",
+            json!({ "table": "g", "changes": [
+                { "kind": "update", "key": { "id": 1 }, "values": { "source": 2 } },
+                { "kind": "update", "key": { "id": 2 }, "values": { "name": "B edited" } },
+            ] }),
+        )
+        .await;
+
+    assert_eq!(error["code"], "conflict", "{error}");
+    assert_eq!(error["change"], 1);
+
+    let state = db.script("SELECT source, name FROM g").await;
+
+    assert_eq!(state["results"][0]["rows"], json!([[1, "A"]]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_moved_row_replaces_none_that_another_change_is_meant_for() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut client = Client::new();
+    let mut db = scenario_db(&mut client, &directory).await;
+    db.script("CREATE TABLE r (id INTEGER PRIMARY KEY ON CONFLICT REPLACE, name TEXT); INSERT INTO r VALUES (1, 'A'), (2, 'B')")
+        .await;
+
+    let to = |from: i64, id: i64| json!({ "kind": "update", "key": { "id": from }, "values": { "id": id } });
+    let named = json!({ "kind": "update", "key": { "id": 2 }, "values": { "name": "B edited" } });
+    let error = db.error("apply", json!({ "table": "r", "changes": [to(1, 2), named] })).await;
+
+    assert_eq!(error["code"], "query-failed", "{error}");
+
+    let state = db.script("SELECT id, name FROM r ORDER BY id").await;
+
+    assert_eq!(state["results"][0]["rows"], json!([[1, "A"], [2, "B"]]));
+
+    db.ok("apply", json!({ "table": "r", "changes": [to(2, 3), to(1, 2)] })).await;
+
+    let state = db.script("SELECT id, name FROM r ORDER BY id").await;
+
+    assert_eq!(state["results"][0]["rows"], json!([[2, "A"], [3, "B"]]));
+}

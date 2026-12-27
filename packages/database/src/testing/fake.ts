@@ -288,8 +288,10 @@ function applyChanges(table: Table, changes: DatabaseParams<'apply'>['changes'])
         return found[0]!;
     };
 
-    // Like the helper, every row is looked up first once one of them moves to another key.
-    if (changes.some((change) => change.kind === 'update' && key?.some((name) => Object.hasOwn(change.values, name)))) {
+    const generatedKey = table.columns.some((column) => column.generated && key?.includes(column.name));
+
+    // Like the helper, every row is looked up first once one of them may move to another key.
+    if (changes.some((change) => change.kind === 'update' && (generatedKey || key?.some((name) => Object.hasOwn(change.values, name))))) {
         changes.forEach((change, position) => change.kind !== 'insert' && targetOf(change, position));
     }
 

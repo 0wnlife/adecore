@@ -406,6 +406,11 @@ fn check_key(structure: &TableStructure, key: &RowKey, index: usize) -> Result<(
 /// Turns changes into statements, rejecting a bad one before anything touches the database.
 pub fn plan_apply(dialect: Dialect, structure: &TableStructure, changes: &[RowChange]) -> Result<Vec<PlannedStatement>> {
     let table = dialect.qualified(&structure.schema, &structure.name);
+    let update = if moves_a_row(structure, changes) && replaces_on_conflict(dialect, structure) {
+        "UPDATE OR ABORT"
+    } else {
+        "UPDATE"
+    };
     let mut planned = Vec::with_capacity(changes.len());
 
     for (index, change) in changes.iter().enumerate() {
@@ -470,7 +475,7 @@ pub fn plan_apply(dialect: Dialect, structure: &TableStructure, changes: &[RowCh
                 params.extend(key_params);
 
                 PlannedStatement {
-                    sql: format!("UPDATE {table} SET {} WHERE {condition}", assignments.join(", ")),
+                    sql: format!("{update} {table} SET {} WHERE {condition}", assignments.join(", ")),
                     params,
                     expects_one_row: true,
                 }
@@ -499,16 +504,29 @@ pub struct TargetCheck {
     pub params: Vec<Param>,
 }
 
+/// Whether an update may leave a row under another key, by writing a key column or one a generated key column is made from.
+fn moves_a_row(structure: &TableStructure, changes: &[RowChange]) -> bool {
+    let row_key = structure.row_key.as_deref().unwrap_or_default();
+    let generated_key = structure.columns.iter().any(|column| column.generated && row_key.contains(&column.name));
+
+    changes
+        .iter()
+        .any(|change| matches!(change, RowChange::Update { values, .. } if generated_key || row_key.iter().any(|column| values.contains_key(column))))
+}
+
+/// Whether a constraint of an SQLite table may say `ON CONFLICT REPLACE`. An update then deletes the row that stands in its way,
+/// and a later change meant for that row reaches the one that took its key. `OR ABORT` refuses such an update, but also decides
+/// for the statements of a trigger, so it is kept to the tables that need it.
+fn replaces_on_conflict(dialect: Dialect, structure: &TableStructure) -> bool {
+    let ddl = structure.ddl.as_deref().unwrap_or_default().to_ascii_lowercase();
+
+    dialect == Dialect::Sqlite && ddl.contains("conflict") && ddl.contains("replace")
+}
+
 /// What to check before the first statement runs when a change moves a row to another key. A row that is gone would
 /// otherwise go unnoticed: the moved row may stand under its key by the time a later change runs, and takes that change.
 pub fn plan_target_checks(dialect: Dialect, structure: &TableStructure, changes: &[RowChange]) -> Result<Vec<TargetCheck>> {
-    let row_key = structure.row_key.as_deref().unwrap_or_default();
-
-    let moves_a_row = changes
-        .iter()
-        .any(|change| matches!(change, RowChange::Update { values, .. } if row_key.iter().any(|column| values.contains_key(column))));
-
-    if !moves_a_row {
+    if !moves_a_row(structure, changes) {
         return Ok(Vec::new());
     }
 
