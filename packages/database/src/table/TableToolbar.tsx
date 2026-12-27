@@ -44,7 +44,8 @@ export interface TableToolbarProps {
     recordViewOpen: boolean;
     transfer?: TransferMenu;
     pendingCount: number;
-    submitting: boolean;
+    /* Nothing can be changed right now: the page is not the one asked for last, or a submit runs. */
+    busy: boolean;
     engine: Engine;
     chips: readonly Chip[];
     columns: readonly CommandColumn[];
@@ -78,7 +79,7 @@ export function TableToolbar({
     recordViewOpen,
     transfer,
     pendingCount,
-    submitting,
+    busy,
     engine,
     chips,
     columns,
@@ -119,10 +120,10 @@ export function TableToolbar({
             {hasStart && <Separator />}
             {pendingCount > 0 && (
                 <>
-                    <Button variant="primary" size="sm" disabled={submitting} onClick={onSubmit}>
+                    <Button variant="primary" size="sm" disabled={busy} onClick={onSubmit}>
                         {t('table.submit', { changes: formatNumber(pendingCount) })}
                     </Button>
-                    <Button size="sm" disabled={submitting} onClick={onRevert}>
+                    <Button size="sm" disabled={busy} onClick={onRevert}>
                         {t('table.revert')}
                     </Button>
                 </>
@@ -134,8 +135,8 @@ export function TableToolbar({
                     size="sm"
                     label={t('table.addRow')}
                     tooltip={tooltipOf(t('table.addRow'))}
-                    aria-disabled={readOnly || submitting || undefined}
-                    onClick={() => !readOnly && !submitting && onAddRow()}
+                    aria-disabled={readOnly || busy || undefined}
+                    onClick={() => !readOnly && !busy && onAddRow()}
                 />
                 <IconButton
                     icon={PanelRight}

@@ -78,6 +78,7 @@ import {
     setEdit,
     setInsertValue,
     toRowChanges,
+    valuesEqual,
     type PendingChanges,
     type RowSelectionRefs
 } from './pending.ts';
@@ -85,8 +86,8 @@ import { RecordView } from './RecordView.tsx';
 import { foreignKeyOf, referenceOf, type Reference } from './references.ts';
 import { TableStatusBar } from './TableStatusBar.tsx';
 import { TableToolbar } from './TableToolbar.tsx';
-import { useLoaded } from './useLoaded.ts';
 import { useStoredLayout } from './useStoredLayout.ts';
+import { originalKey, useTablePage } from './useTablePage.ts';
 import { useTableTransfer, type TransferNotice } from './useTableTransfer.ts';
 
 /* Where the width of the record view is kept, in pixels, for every table. */
@@ -185,10 +186,12 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
     const lifetime = useRef<AbortController | null>(null);
     const counter = useRef<AbortController | null>(null);
     const insertedBefore = useRef(0);
-    // Counts what throws the pending changes away, so a submit that is still checking them stops.
+    // Counts what throws the pending changes away or asks to, so a submit that is still checking them stops.
     const discards = useRef(0);
-    // Fields of the record view that hold a draft nobody applied, which is in no pending change yet either.
-    const [openDrafts, setOpenDrafts] = useState(0);
+    // Counts what changed outside, so a submit checks again for a change that came in during its check.
+    const outsideChanges = useRef(0);
+    // Fields of the record view that hold a draft nobody applied, which is in no pending change yet either. All of one row, since the view stays on it.
+    const [drafts, setDrafts] = useState<readonly FocusedCell[]>([]);
     // Text that is still being typed is in no pending change yet.
     const typing = useRef({ grid: false, record: false });
     const engine = connection.config.engine;
@@ -207,8 +210,10 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
     const [selected, setSelected] = useState<ReadonlySet<string>>(NO_KEYS);
     const [counted, setCounted] = useState<number | null>(null);
     const [counting, setCounting] = useState(false);
-    const [submitting, setSubmitting] = useState(false);
+    // Until the changes are sent a submit can still be called off.
+    const [submitting, setSubmitting] = useState<'checking' | 'applying' | null>(null);
     const [failure, setFailure] = useState<string | null>(null);
+    // What changed since the page on screen was read. It stays until another page is there, since a reload may fail.
     const [outside, setOutside] = useState<OutsideChange | null>(null);
     const [updated, setUpdated] = useState<{ name: string; at: number } | null>(null);
     // The rows a person still has to choose for, those they chose for, and the edits they were found in: another edit makes them old.
@@ -222,43 +227,28 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
     const [range, setRange] = useState<RangeBlock | null>(null);
 
     const applied = useMemo((): Filters => ({ where: chipsToWhere(chips), orderBy: chipsToOrderBy(engine, chips) }), [chips, engine]);
-    const target = `${connection.id}|${schema}|${table}`;
-    const structureLoad = useLoaded((signal) => session.structure(schema, table, { signal }), target);
+    const tablePage = useTablePage(session, schema, table, { ...applied, offset, limit: pageSize });
+    const page = tablePage.page;
+    const structure = page?.structure ?? null;
+    const loaded = page?.rows ?? null;
+    // The offset of the page on screen, which lags behind the one asked for.
+    const loadedOffset = page?.offset ?? 0;
+    const [shownPage, setShownPage] = useState(page);
+    const [pageVersion, setPageVersion] = useState(0);
+    const [fieldsVersion, setFieldsVersion] = useState(0);
 
-    // The offset travels with the page it belongs to, since the page on screen lags behind the one asked for.
-    const rowsLoad = useLoaded(
-        async (signal) => ({
-            result: await session.rows(
-                schema,
-                table,
-                { where: applied.where || undefined, orderBy: applied.orderBy || undefined, offset, limit: pageSize },
-                { signal }
-            ),
-            offset
-        }),
-        JSON.stringify([target, applied, offset, pageSize])
-    );
-
-    const structure = structureLoad.value;
-    const loaded = rowsLoad.value?.result ?? null;
-    const loadedOffset = rowsLoad.value?.offset ?? 0;
-    const [selectedOn, setSelectedOn] = useState(loaded);
-    const [page, setPage] = useState(0);
-
-    // Row keys are positions in the page, so a selection goes with the page it was made on.
-    if (loaded !== selectedOn) {
-        setSelectedOn(loaded);
-        setPage((now) => now + 1);
+    // Rows are named by their place in the page, so whatever names one goes with the page. A change during a load starts it over, so what changed outside is in the page that just came in.
+    if (page !== shownPage) {
+        setShownPage(page);
+        setPageVersion((now) => now + 1);
+        setFieldsVersion((now) => now + 1);
+        setPending(emptyPending);
         setSelected(NO_KEYS);
-
-        // Whatever changed in the rows is in the page that just came in.
-        if (outside?.kind === 'rows') {
-            setOutside(null);
-        }
+        setOutside(null);
     }
 
     const readOnlyReason = readOnlyReasonOf(connection, structure, t);
-    const editable = readOnlyReason === null && structure !== null && loaded !== null && !rowsLoad.loading && !submitting;
+    const editable = readOnlyReason === null && structure !== null && loaded !== null && tablePage.current && submitting === null;
 
     const columns = useMemo(() => (loaded === null ? [] : buildGridColumns(loaded, structure)), [loaded, structure]);
 
@@ -268,7 +258,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
     );
 
     const changeCount = pendingCount(pending);
-    const unsaved = changeCount + openDrafts;
+    const unsaved = changeCount + drafts.length;
 
     const transfer = useTableTransfer({
         client,
@@ -279,16 +269,18 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
         structure,
         where: applied.where,
         orderBy: applied.orderBy,
-        onImported: () => {
+        // An import takes a while, and edits may have come in since it started.
+        onImported: useStableCallback(() => {
             setCounted(null);
 
             // The grid took edits while the file was picked and read, and a reload would move the rows under them.
             if (unsaved === 0) {
-                rowsLoad.reload();
+                tablePage.reload();
             } else {
+                outsideChanges.current++;
                 setOutside((now) => addOutsideChange(now, 'rows', { table }, Date.now()));
             }
-        },
+        }),
         report:
             onNotice === undefined
                 ? undefined
@@ -307,9 +299,10 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
     const sorts = useMemo(() => sortsOf(chips), [chips]);
     const commandColumns = useMemo((): CommandColumn[] => columns.map((column) => ({ name: column.name, type: column.type })), [columns]);
     const rowByKey = useMemo(() => new Map(rows.map((row) => [row.key, row])), [rows]);
-    // The record view shows the row of the focused cell, or the first row before a cell has the focus.
-    const focusedIndex = focus === null ? -1 : rows.findIndex((row) => row.key === focus.rowKey);
-    const recordIndex = focusedIndex >= 0 ? focusedIndex : rows.length > 0 ? 0 : -1;
+    // The record view shows the row of the focused cell, or the first row before a cell has the focus. It stays on a row that holds a draft.
+    const indexOfRow = (key: string | undefined): number => (key === undefined ? -1 : rows.findIndex((row) => row.key === key));
+    const focusedIndex = indexOfRow(focus?.rowKey);
+    const recordIndex = [indexOfRow(drafts[0]?.rowKey), focusedIndex, rows.length > 0 ? 0 : -1].find((index) => index >= 0) ?? -1;
 
     const selectionFigures = useMemo(
         () =>
@@ -333,25 +326,25 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
             return;
         }
 
+        outsideChanges.current++;
+        tablePage.expireStructure();
+        setOutside((now) => addOutsideChange(now, 'schema', change, Date.now()));
+
         if (unsaved === 0 && !typing.current.grid && !typing.current.record) {
             setCounted(null);
-            setOutside(null);
             setUpdated(change.by === undefined ? null : { name: change.by.name, at: Date.now() });
-            structureLoad.reload();
-            rowsLoad.reload();
-        } else {
-            setOutside((now) => addOutsideChange(now, 'schema', change, Date.now()));
+            tablePage.reload();
         }
     });
 
     useRowsChange(connection.id, schema, table, (change) => {
+        outsideChanges.current++;
         setCounted(null);
+        setOutside((now) => addOutsideChange(now, 'rows', change, Date.now()));
 
-        // A page on its way may have been read before the change, and there is nothing on screen yet to keep in place.
-        if (rowsLoad.loading && unsaved === 0) {
-            rowsLoad.reload();
-        } else {
-            setOutside((now) => addOutsideChange(now, 'rows', change, Date.now()));
+        // A page on its way may have been read before the change.
+        if (tablePage.loading) {
+            tablePage.reload();
         }
     });
 
@@ -381,8 +374,27 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
         setSelected(NO_KEYS);
     };
 
+    /*
+     * A draft goes only when a person applies or reverts it, or agrees to discard everything. What would
+     * take it along otherwise says so and does nothing.
+     */
+    const refuseForDrafts = (inTheWay = drafts.length > 0): boolean => {
+        if (inTheWay) {
+            setFailure(t('table.unapplied'));
+        }
+
+        return inTheWay;
+    };
+
     /* Anything that replaces the page asks first when it would throw pending changes away. */
     const guard = (action: () => void, reloads = false): void => {
+        // The changes are on their way, so there is nothing left to discard.
+        if (submitting === 'applying') {
+            return;
+        }
+
+        discards.current++;
+
         if (unsaved === 0) {
             action();
         } else {
@@ -390,6 +402,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
                 reloads,
                 run: () => {
                     discardPending();
+                    setFieldsVersion((now) => now + 1);
                     action();
                 }
             });
@@ -453,7 +466,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
     const jumpToColumn = (name: string): void => {
         const index = columns.findIndex((column) => column.name === name);
 
-        if (index >= 0) {
+        if (index >= 0 && !refuseForDrafts()) {
             setRecordOpen(false);
             setColumnRequest({ column: index });
         }
@@ -463,10 +476,9 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
         guard(() => {
             setCounted(null);
             setFailure(null);
-            setOutside(null);
             setUpdated(null);
-            structureLoad.reload();
-            rowsLoad.reload();
+            tablePage.expireStructure();
+            tablePage.reload();
         }, true);
     };
 
@@ -524,7 +536,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
         const name = loaded?.columns[column]?.name;
         const row = parseRowKey(rowKey);
 
-        if (loaded === null || name === undefined) {
+        if (loaded === null || name === undefined || !editable) {
             return;
         }
 
@@ -535,6 +547,12 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
         }
     };
 
+    const commitFromGrid = (rowKey: string, column: number, value: EditValue): void => {
+        if (!refuseForDrafts(drafts.some((cell) => cell.rowKey === rowKey && cell.column === column))) {
+            commit(rowKey, column, value);
+        }
+    };
+
     // Tied to its page, since a selection the app holds on to names its rows by their place in the page it was made on.
     const loadValue = useCallback(
         async (rowKey: string, column: number): Promise<Value | undefined> => {
@@ -542,19 +560,24 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
             const name = loaded?.columns[column]?.name;
             const key = row.kind === 'loaded' && structure !== null && loaded !== null ? rowKeyOf(structure, loaded, row.index) : null;
 
-            if (key === null || name === undefined) {
+            if (page === null || row.kind !== 'loaded' || key === null || name === undefined) {
                 return undefined;
             }
 
             try {
-                return await session.cell(schema, table, key, name, { signal: lifetime.current?.signal });
+                const value = await session.cell(schema, table, key, name, { signal: lifetime.current?.signal });
+                const original = originalKey(row.index, name);
+                const agrees = !page.originals.has(original) || valuesEqual(page.originals.get(original), value);
+                page.originals.set(original, agrees ? value : undefined);
+
+                return value;
             } catch (error) {
                 setFailure(messageOf(error));
 
                 return undefined;
             }
         },
-        [loaded, structure, session, schema, table]
+        [page, loaded, structure, session, schema, table]
     );
 
     const refsOf = (keys: Iterable<string>): RowSelectionRefs => {
@@ -574,7 +597,23 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
         return { loaded: loadedRows, inserted };
     };
 
+    const holdDrafts = (keys: Iterable<string>): boolean => {
+        const wanted = new Set(keys);
+
+        return drafts.some((cell) => wanted.has(cell.rowKey));
+    };
+
+    const addRow = (): void => {
+        if (editable) {
+            setPending((now) => addInsertWith(now, {}));
+        }
+    };
+
     const deleteRows = (keys: Iterable<string>): void => {
+        if (!editable || refuseForDrafts(holdDrafts(keys))) {
+            return;
+        }
+
         setPending((now) => {
             const refs = refsOf(keys);
             const next = refs.inserted.reduce(removeInsert, now);
@@ -591,13 +630,25 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
     const deleteSelected = (): void => deleteRows(selected);
 
     const cloneRows = (keys: readonly string[]): void => {
+        if (!editable) {
+            return;
+        }
+
         const wanted = new Set(keys);
         const copies = rows.filter((row) => wanted.has(row.key)).map((row) => cloneValues(columns, row.cells));
         setPending((now) => copies.reduce(addInsertWith, now));
     };
 
     const revertRowKeys = (keys: Iterable<string>): void => {
-        setPending((now) => revertRows(now, refsOf(keys)));
+        if (editable && !refuseForDrafts(holdDrafts(keys))) {
+            setPending((now) => revertRows(now, refsOf(keys)));
+        }
+    };
+
+    const revertAll = (): void => {
+        if (!refuseForDrafts()) {
+            discardPending();
+        }
     };
 
     const canRevert = (keys: Iterable<string>): boolean => hasRowChanges(pending, refsOf(keys));
@@ -630,7 +681,17 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
     };
 
     const toggleRecordView = (): void => {
-        setRecordOpen((now) => !now);
+        if (!refuseForDrafts()) {
+            setRecordOpen((now) => !now);
+        }
+    };
+
+    const changeDraft = (cell: FocusedCell, dirty: boolean): void => {
+        setDrafts((now) => {
+            const others = now.filter(({ rowKey, column }) => rowKey !== cell.rowKey || column !== cell.column);
+
+            return dirty ? [...others, cell] : others;
+        });
     };
 
     /* The record view moves the grid's focus along with it, without taking the keyboard from its field. */
@@ -727,30 +788,30 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
 
     /* `settled` are the conflicts a person chose a value for. The check runs again after a choice, since more may have changed meanwhile. */
     const submit = async (submitted: PendingChanges, settled: readonly EditConflict[]): Promise<void> => {
-        if (structure === null || loaded === null) {
-            return;
-        }
-
-        // The page loads again after a submit, which would take the draft with it.
-        if (openDrafts > 0) {
-            setFailure(t('table.unapplied'));
-
+        if (page === null || structure === null || loaded === null || !editable || refuseForDrafts()) {
             return;
         }
 
         const changes = toRowChanges(structure, loaded, submitted);
         const discardsBefore = discards.current;
-        setSubmitting(true);
+        setSubmitting('checking');
         setFailure(null);
         setConflicts(null);
 
         try {
             if (outside !== null) {
-                const found = await findEditConflicts(session, { schema, table, structure, loaded, pending: submitted }, { signal: lifetime.current?.signal });
+                const edited = { schema, table, structure, loaded, originals: page.originals, pending: submitted };
+                let checked: number;
+                let found: EditConflict[];
 
-                if (discards.current !== discardsBefore) {
-                    return;
-                }
+                do {
+                    checked = outsideChanges.current;
+                    found = await findEditConflicts(session, edited, { signal: lifetime.current?.signal });
+
+                    if (discards.current !== discardsBefore) {
+                        return;
+                    }
+                } while (checked !== outsideChanges.current);
 
                 const open = found.filter((conflict) => !isSettled(conflict, settled));
 
@@ -761,6 +822,8 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
                 }
             }
 
+            setSubmitting('applying');
+
             if (changes.length > 0) {
                 await session.apply(schema, table, changes);
             }
@@ -768,22 +831,17 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
             discardPending();
             setCounted(null);
 
-            if (outside !== null) {
-                setOutside(null);
-                structureLoad.reload();
-            }
-
-            rowsLoad.reload();
+            tablePage.reload();
         } catch (error) {
             setFailure(error instanceof DatabaseRequestError && error.code === 'conflict' ? conflictMessage(error, changes) : messageOf(error));
         } finally {
-            setSubmitting(false);
+            setSubmitting(null);
         }
     };
 
     /* Settles the first conflict; the last one sends what is left. */
     const settleConflict = (next: PendingChanges): void => {
-        if (conflicts === null) {
+        if (conflicts === null || refuseForDrafts()) {
             return;
         }
 
@@ -814,13 +872,13 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
     };
 
     const bounds = pageBounds(loadedOffset, loaded?.rows.length ?? 0, loaded?.hasMore ?? false, counted);
-    const notice = failure ?? rowsLoad.error ?? structureLoad.error;
+    const notice = failure ?? tablePage.error;
 
     return (
         <div ref={ref} className={clsx('flex min-h-0 flex-col bg-surface text-text', className)} onKeyDown={handleKeyDown}>
             <TableToolbar
                 start={toolbarStart}
-                refreshing={rowsLoad.loading}
+                refreshing={tablePage.loading || submitting === 'applying'}
                 readOnlyReason={readOnlyReason}
                 hasSelection={editable && selected.size > 0}
                 canRevertSelection={editable && selected.size > 0 && canRevert(selected)}
@@ -831,11 +889,11 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
                         : {
                               busy: transfer.notice?.kind === 'exporting',
                               onExport: transfer.exportAs,
-                              onImport: readOnlyReason === null && structure !== null ? () => guard(transfer.chooseImportFile) : undefined
+                              onImport: readOnlyReason === null && structure !== null ? () => editable && guard(transfer.chooseImportFile) : undefined
                           }
                 }
                 pendingCount={changeCount}
-                submitting={submitting}
+                busy={!tablePage.current || submitting !== null}
                 engine={engine}
                 chips={chips}
                 columns={commandColumns}
@@ -845,7 +903,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
                 onChipsChange={applyChips}
                 onJumpToColumn={jumpToColumn}
                 onRefresh={refresh}
-                onAddRow={() => setPending((now) => addInsertWith(now, {}))}
+                onAddRow={addRow}
                 onDeleteRows={deleteSelected}
                 onCloneRows={() => cloneRows([...selected])}
                 onRevertRows={() => revertRowKeys(selected)}
@@ -854,7 +912,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
                 onFirstPage={() => goToPage(0)}
                 onLastPage={() => void goToLast()}
                 onSubmit={() => void submit(pending, [])}
-                onRevert={discardPending}
+                onRevert={revertAll}
             />
             {notice !== null && (
                 <Banner icon={CircleAlert} tone="error" message={notice} className="shrink-0 pt-2">
@@ -876,7 +934,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
                     onKeepMine={() => settleConflict(pending)}
                 />
             )}
-            {outside !== null && conflict === undefined && <OutsideBanner change={outside} edits={unsaved} onReload={refresh} />}
+            {outside !== null && conflict === undefined && !tablePage.loading && <OutsideBanner change={outside} edits={unsaved} onReload={refresh} />}
             {transfer.notice !== null && <TransferBanner notice={transfer.notice} onCancel={transfer.cancelExport} onDismiss={transfer.dismiss} />}
             {loaded === null ? (
                 <PanelEmpty busy={notice === null}>{notice === null ? t('table.loading') : t('table.notLoaded')}</PanelEmpty>
@@ -895,8 +953,10 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
                                 columns={columns}
                                 rows={rows}
                                 index={recordIndex}
-                                page={page}
-                                onDraftChange={(dirty) => setOpenDrafts((now) => now + (dirty ? 1 : -1))}
+                                fieldsVersion={fieldsVersion}
+                                drafts={drafts}
+                                onDraftChange={changeDraft}
+                                onDraftRefusal={refuseForDrafts}
                                 onIndexChange={changeRecordIndex}
                                 focusedColumn={focus !== null && focusedIndex === recordIndex ? focus.column : null}
                                 editable={editable}
@@ -909,14 +969,14 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
                                 }}
                                 onFollow={onAction === undefined ? undefined : follow}
                                 canFollow={(cell) => referenceAt(cell) !== null}
-                                onClose={() => setRecordOpen(false)}
+                                onClose={toggleRecordView}
                                 empty={t('table.empty')}
                             />
                         }
                     >
                         <div
-                            aria-busy={rowsLoad.loading}
-                            className={clsx('relative flex min-h-0 flex-1 flex-col', rowsLoad.loading && 'pointer-events-none opacity-60')}
+                            aria-busy={tablePage.loading}
+                            className={clsx('relative flex min-h-0 flex-1 flex-col', tablePage.loading && 'pointer-events-none opacity-60')}
                         >
                             <DataGrid
                                 ref={grid}
@@ -927,7 +987,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
                                 empty={t('table.empty')}
                                 selectedKeys={selected}
                                 onSelectedKeysChange={setSelected}
-                                onCommit={commit}
+                                onCommit={commitFromGrid}
                                 loadValue={loadValue}
                                 onNotice={showNotice}
                                 sorts={sorts}
@@ -955,6 +1015,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
                                 onLayoutChange={remember}
                                 focusRequest={focusRequest}
                                 columnRequest={columnRequest}
+                                pageVersion={pageVersion}
                             />
                         </div>
                     </ValueDock>

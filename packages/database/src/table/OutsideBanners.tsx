@@ -3,12 +3,16 @@ import { formatClock, formatNumber } from '@adecore/ui/format';
 import { CircleAlert, RefreshCw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { ChangeAuthor } from '../client/types.ts';
+import { shorten } from './command-field.ts';
 import type { EditConflict } from './edit-conflicts.ts';
 import type { OutsideChange } from './outside-change.ts';
 import { describeKey, valueText } from './pending.ts';
 
 // Stands in for the name while the sentence is translated, so a name is never read as part of it.
 const NAME = '\u0000';
+
+// Enough to recognize a value by, while a whole text or file would push the table out of view.
+const SHOWN_CHARACTERS = 80;
 
 interface OutsideBannerProps {
     change: OutsideChange;
@@ -81,7 +85,7 @@ export function ConflictBanner({ conflict, onUseTheirs, onKeepMine }: ConflictBa
     const { t } = useTranslation('database');
 
     const values = Object.entries(conflict.theirs)
-        .map(([column, value]) => `${column} = ${valueText(value)}`)
+        .map(([column, value]) => `${column} = ${shorten(valueText(value), SHOWN_CHARACTERS)}`)
         .join(', ');
 
     return (

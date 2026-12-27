@@ -126,6 +126,8 @@ export interface DataGridProps {
     onLayoutChange?(layout: GridLayout): void;
     /* Puts the focus on a cell, whenever the object changes. */
     focusRequest?: FocusRequest | null;
+    /* Changes with every page the rows come from. An open menu names its row by its place in the page, so it closes then. */
+    pageVersion?: number;
     /* Picks a column and brings it into view, whenever the object changes. */
     columnRequest?: ColumnRequest | null;
     /* Drawn under the header while there are no rows. */
@@ -213,6 +215,7 @@ export function DataGrid({
     onLayoutChange,
     focusRequest,
     columnRequest,
+    pageVersion = 0,
     empty,
     className,
     ref
@@ -240,6 +243,7 @@ export function DataGrid({
     const [rangeAnchor, setRangeAnchor] = useState<CellPosition | null>(null);
     const [columnSelection, setColumnSelection] = useState<ColumnSelection>(NO_COLUMN_SELECTION);
     const [menuTarget, setMenuTarget] = useState<MenuTarget | null>(null);
+    const [menuVersion, setMenuVersion] = useState(pageVersion);
     const [editing, setEditing] = useState<CellEdit | null>(null);
     const [ownSelection, setOwnSelection] = useState<ReadonlySet<string>>(NO_KEYS);
 
@@ -250,6 +254,11 @@ export function DataGrid({
         estimated: estimateWidths(columns, rows, notation),
         ...restoreLayout(columns, initialLayout)
     }));
+
+    if (menuVersion !== pageVersion) {
+        setMenuVersion(pageVersion);
+        setMenuTarget(null);
+    }
 
     const reportedLayout = useRef<GridLayout>(captureLayout(columns, layout));
 
@@ -525,11 +534,13 @@ export function DataGrid({
             return;
         }
 
-        setEditing({ ...position, draft: '', initial: '', loading: true, fill });
+        const started: CellEdit = { ...position, draft: '', initial: '', loading: true, fill };
+        setEditing(started);
         const value = await loadValue?.(row.key, position.column).catch(() => undefined);
 
         setEditing((now) => {
-            if (now === null || !now.loading || now.row !== position.row || now.column !== position.column) {
+            // The same place may be edited again by now, in another page or after a cancel.
+            if (now !== started) {
                 return now;
             }
 
@@ -539,7 +550,7 @@ export function DataGrid({
 
             const text = draftOf(value);
 
-            return { ...now, draft: text, initial: text, loading: false };
+            return { ...started, draft: text, initial: text, loading: false };
         });
     };
 
@@ -1028,7 +1039,7 @@ export function DataGrid({
                     </div>
                     {headerCells.slice(pinnedShown)}
                 </div>
-                <ContextMenu.Root>
+                <ContextMenu.Root key={pageVersion}>
                     <ContextMenu.Trigger role="rowgroup" className="relative" style={{ height: rows.length * ROW_HEIGHT }}>
                         {Array.from({ length: range.end - range.start }, (_, offset) => renderRow(range.start + offset))}
                     </ContextMenu.Trigger>

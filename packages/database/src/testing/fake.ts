@@ -175,8 +175,11 @@ function matches(table: Table, row: readonly Value[], key: RowKey): boolean {
 }
 
 function toCell(value: Value, cellLimit: number): Cell {
-    if (typeof value === 'string' && value.length > cellLimit) {
-        return { kind: 'longText', preview: value.slice(0, cellLimit), length: value.length };
+    if (typeof value === 'string') {
+        // The helper counts characters, of which some take two places in a string.
+        const characters = [...value];
+
+        return characters.length > cellLimit ? { kind: 'longText', preview: characters.slice(0, cellLimit).join(''), length: characters.length } : value;
     }
 
     if (value !== null && typeof value === 'object') {

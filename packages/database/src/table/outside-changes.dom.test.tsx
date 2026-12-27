@@ -225,10 +225,112 @@ describe('a table that changes outside the view', () => {
             await waitFor(() => expect(editor().value).toBe('one\ntwo'));
         });
 
+        const discardAndReload = async (): Promise<void> => {
+            await click(byLabel('Refresh'));
+            await click(byText('[role=dialog] button', 'Discard and reload'));
+        };
+
+        test('is gone once it is discarded, so a change during the reload is read as well', async () => {
+            let release = (): void => undefined;
+            held = new Promise((resolve) => (release = resolve));
+            const before = reads();
+            await discardAndReload();
+            expect(editor().value).toBe('one\ntwo');
+
+            await rowsChanged();
+            held = null;
+            await perform(release);
+            await waitFor(() => expect(reads()).toBe(before + 2));
+            expect(page()).not.toContain('Order totals');
+        });
+
+        test('is gone too when the reload fails, which leaves the old page read only until another one is there', async () => {
+            await rowsChanged();
+            recorded.respond('rows', () => {
+                throw new Error('The server went away.');
+            });
+            await discardAndReload();
+            await waitFor(() => expect(page()).toContain('The server went away.'));
+            expect(editor().value).toBe('one\ntwo');
+            expect(page()).toContain('Order totals changed rows here.');
+
+            expect(editor().readOnly).toBe(true);
+            expect(byLabel('Add row').getAttribute('aria-disabled')).toBe('true');
+
+            longRows(1, 2);
+            await click(byText('button', 'Try again'));
+            await waitFor(() => expect(editor().readOnly).toBe(false));
+            expect(page()).not.toContain('Order totals');
+        });
+
+        test('stays when the table goes on over another session', async () => {
+            recorded.respond('rows', () => ({
+                columns: [
+                    { name: 'id', type: 'INTEGER', kind: 'integer' },
+                    { name: 'name', type: 'TEXT', kind: 'text' }
+                ],
+                rows: [[1, { kind: 'longText', preview: 'cut', length: 5000 }]],
+                hasMore: false,
+                elapsedMs: 0
+            }));
+            recorded.respond('cell', () => ({ value: 'all of it' }));
+            await discardAndReload();
+            await waitFor(() => expect(editor().value).toBe('all of it'));
+            await type(editor(), 'mine');
+
+            recorded.respond('cell', () => ({ value: 'something else' }));
+            await perform(() => client.disconnect(connection.id));
+            await mounted.rerender(<TableView connection={{ ...connection }} schema="main" table="customers" />);
+            expect(editor().value).toBe('mine');
+        });
+
+        test('stays when a conflict is settled before it is applied', async () => {
+            await type(editor(), 'mine\non two lines');
+            await click(byText('button', 'Apply'));
+            await rowsChanged();
+            recorded.respond('cell', () => ({ value: 'theirs' }));
+            await submit();
+            await waitFor(() => expect(byText('button', 'Use theirs')).toBeDefined());
+
+            await type(editor(), 'mine too');
+            await click(byText('button', 'Use theirs'));
+            expect(editor().value).toBe('mine too');
+            expect(page()).toContain('Apply or revert the text in the opened field first.');
+            expect(recorded.of('apply')).toEqual([]);
+        });
+
+        test('is checked against the whole value it started from in a cell that was cut off', async () => {
+            recorded.respond('rows', () => ({
+                columns: [
+                    { name: 'id', type: 'INTEGER', kind: 'integer' },
+                    { name: 'name', type: 'TEXT', kind: 'text' }
+                ],
+                rows: [[1, { kind: 'longText', preview: 'all', length: 603 }]],
+                hasMore: false,
+                elapsedMs: 0
+            }));
+            const ending = (end: string): string => `all${' of'.repeat(199)} ${end}`;
+            recorded.respond('cell', () => ({ value: ending('it') }));
+            await discardAndReload();
+            await waitFor(() => expect(editor().value).toBe(ending('it')));
+            await type(editor(), 'mine');
+            await click(byText('button', 'Apply'));
+            await rowsChanged();
+
+            recorded.respond('cell', () => ({ value: ending('me') }));
+            await submit();
+            await waitFor(() => expect(page()).toContain("changed in the meantime: name = 'all of of"));
+            expect(page()).toContain('…');
+            expect(recorded.of('apply')).toEqual([]);
+
+            await click(byText('button', 'Keep mine'));
+            await waitFor(() => expect(recorded.of('apply')).toHaveLength(1));
+        });
+
         test('stops a submit of another edit until it is applied', async () => {
             await edit('2', '3');
             await submit();
-            expect(page()).toContain('Nothing was saved. Apply or revert the text in the opened field first.');
+            expect(page()).toContain('Apply or revert the text in the opened field first.');
             expect(editor().value).toBe('mine');
             expect(recorded.of('apply')).toEqual([]);
 

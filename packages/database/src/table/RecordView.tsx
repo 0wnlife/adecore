@@ -52,10 +52,13 @@ interface RecordViewProps {
     onFocusedCellChange?(cell: FocusedCell): void;
     /* A field started or stopped holding text that `onCommit` has not had. */
     onEditingChange?(editing: boolean): void;
-    /* Told for each field that is opened up, once it holds a draft that is not applied and once it no longer does. */
-    onDraftChange?(dirty: boolean): void;
-    /* Another number for every page the rows come from. A field that is opened up starts over with a new page, since rows and columns are named by their place in it. */
-    page?: number;
+    /* The fields that are opened up and hold a draft nobody applied. Until it is applied or reverted, such a field stays open on its row and nothing else writes to it. */
+    drafts?: readonly FocusedCell[];
+    onDraftChange?(cell: FocusedCell, dirty: boolean): void;
+    /* A draft stood in the way of what a person did. */
+    onDraftRefusal?(): void;
+    /* The fields start over when this changes. That is needed for every new page, since rows and columns are named by their place in it. */
+    fieldsVersion?: number;
     onFollow?(cell: FocusedCell): void;
     canFollow?(cell: FocusedCell): boolean;
     onClose(): void;
@@ -73,6 +76,7 @@ interface Editing {
     loading: boolean;
 }
 
+const NO_DRAFTS: readonly FocusedCell[] = [];
 const PREVIOUS_ROW = shortcut('Mod+ArrowUp');
 const NEXT_ROW = shortcut('Mod+ArrowDown');
 
@@ -115,8 +119,10 @@ export function RecordView({
     onNotice,
     onFocusedCellChange,
     onEditingChange,
+    drafts = NO_DRAFTS,
     onDraftChange,
-    page = 0,
+    onDraftRefusal,
+    fieldsVersion = 0,
     onFollow,
     canFollow,
     onClose,
@@ -164,9 +170,20 @@ export function RecordView({
         setEditing(null);
     };
 
+    const holdsDraft = (target: GridRow, column: number): boolean => drafts.some((cell) => cell.rowKey === target.key && cell.column === column);
+
     const commitValue = (target: GridRow, column: number, value: EditValue): void => {
         if (canEdit(target, column)) {
             onCommit?.(target.key, column, value);
+        }
+    };
+
+    /* A value from the menu, which would take the place of what is typed. */
+    const commitFromMenu = (target: GridRow, column: number, value: EditValue): void => {
+        if (holdsDraft(target, column)) {
+            onDraftRefusal?.();
+        } else {
+            commitValue(target, column, value);
         }
     };
 
@@ -175,11 +192,13 @@ export function RecordView({
             return;
         }
 
-        setEditing({ rowKey: target.key, column, draft: '', initial: '', loading: true });
+        const started: Editing = { rowKey: target.key, column, draft: '', initial: '', loading: true };
+        setEditing(started);
         const value = await loadValue(target.key, column);
 
         setEditing((now) => {
-            if (now === null || !now.loading || now.rowKey !== target.key || now.column !== column) {
+            // The same place may be edited again by now, in another page or after a cancel.
+            if (now !== started) {
                 return now;
             }
 
@@ -189,7 +208,7 @@ export function RecordView({
 
             const text = draftOf(value);
 
-            return { ...now, draft: text, initial: text, loading: false };
+            return { ...started, draft: text, initial: text, loading: false };
         });
     };
 
@@ -219,7 +238,13 @@ export function RecordView({
         await copyText(copyTextOf(whole.rows[0]?.[0] ?? null));
     };
 
-    const toggleOpened = (column: number): void => {
+    const toggleOpened = (target: GridRow, column: number): void => {
+        if (holdsDraft(target, column)) {
+            onDraftRefusal?.();
+
+            return;
+        }
+
         setOpened((now) => {
             const next = new Set(now);
 
@@ -233,6 +258,12 @@ export function RecordView({
 
     const moveRow = (to: number): GridRow | undefined => {
         const next = rows[to];
+
+        if (drafts.length > 0) {
+            onDraftRefusal?.();
+
+            return undefined;
+        }
 
         commitDraft();
 
@@ -326,7 +357,7 @@ export function RecordView({
                         const expanded = expandable && opened.has(position);
 
                         return (
-                            <ContextMenu.Root key={position}>
+                            <ContextMenu.Root key={`${fieldsVersion}:${position}`}>
                                 <ContextMenu.Trigger
                                     ref={(node: HTMLElement | null) => {
                                         blocks.current[position] = node;
@@ -356,21 +387,21 @@ export function RecordView({
                                                     size="xs"
                                                     label={t(expanded ? 'table.record.collapse' : 'table.record.expand')}
                                                     aria-expanded={expanded}
-                                                    onClick={() => toggleOpened(position)}
+                                                    onClick={() => toggleOpened(row, position)}
                                                 />
                                             )}
                                         </ButtonGroup>
                                     </span>
                                     {expanded ? (
                                         <WholeValue
-                                            key={`${page}:${row.key}:${position}`}
+                                            key={row.key}
                                             row={row}
                                             column={position}
                                             columns={columns}
                                             editable={editableField}
                                             loadValue={loadValue}
                                             onCommit={(value) => commitValue(row, position, value)}
-                                            onDirtyChange={onDraftChange}
+                                            onDirtyChange={(dirty) => onDraftChange?.(cellKey, dirty)}
                                         />
                                     ) : enumType !== null ? (
                                         <EnumPicker
@@ -421,11 +452,11 @@ export function RecordView({
                                     {editable && (
                                         <>
                                             <ContextMenu.Separator />
-                                            <ContextMenu.Item disabled={!editableField || !nullable} onClick={() => commitValue(row, position, null)}>
+                                            <ContextMenu.Item disabled={!editableField || !nullable} onClick={() => commitFromMenu(row, position, null)}>
                                                 <Icon icon={Ban} size={14} />
                                                 {t('grid.setNull')}
                                             </ContextMenu.Item>
-                                            <ContextMenu.Item disabled={!editableField} onClick={() => commitValue(row, position, { kind: 'default' })}>
+                                            <ContextMenu.Item disabled={!editableField} onClick={() => commitFromMenu(row, position, { kind: 'default' })}>
                                                 <Icon icon={RotateCcw} size={14} />
                                                 {t('grid.setDefault')}
                                             </ContextMenu.Item>
@@ -441,15 +472,7 @@ export function RecordView({
     );
 }
 
-function WholeValue({
-    row,
-    column,
-    columns,
-    editable,
-    loadValue,
-    onCommit,
-    onDirtyChange
-}: {
+interface WholeValueProps {
     row: GridRow;
     column: number;
     columns: readonly GridColumn[];
@@ -457,16 +480,34 @@ function WholeValue({
     loadValue?(rowKey: string, column: number): Promise<Value | undefined>;
     onCommit(value: EditValue): void;
     onDirtyChange?(dirty: boolean): void;
-}) {
-    const { t } = useTranslation('database');
+}
+
+function WholeValue(props: WholeValueProps) {
+    const { row, column, columns, editable, onCommit, onDirtyChange } = props;
     const cell = row.cells[column] ?? null;
-    const known = wholeValueOf(cell);
-    const [fetched, setFetched] = useState<{ cell: unknown; value: Value | undefined } | null>(null);
-    const value = known ?? (fetched !== null && fetched.cell === cell ? fetched.value : undefined);
-    const waiting = known === undefined && (fetched === null || fetched.cell !== cell);
+    const value: EditValue | undefined = cell !== null && typeof cell === 'object' && cell.kind === 'default' ? cell : wholeValueOf(cell);
+
+    return (
+        <div className="flex h-72 min-h-0 flex-col overflow-hidden rounded-md border border-border bg-surface">
+            {value === undefined ? (
+                <FetchedValue {...props} />
+            ) : (
+                <ValueEditor column={columns[column]!} value={value} editable={editable} onCommit={onCommit} onDirtyChange={onDirtyChange} />
+            )}
+        </div>
+    );
+}
+
+/* A cell the page has a preview of. It is gone once the cell holds a pending value, so a revert reads the server again. */
+function FetchedValue({ row, column, columns, editable, loadValue, onCommit, onDirtyChange }: WholeValueProps) {
+    const { t } = useTranslation('database');
+    const [fetched, setFetched] = useState<{ value: Value | undefined } | null>(null);
+    const value = fetched?.value;
+    const arrived = value !== undefined;
 
     useEffect(() => {
-        if (known !== undefined || loadValue === undefined) {
+        // Another way to load brings no other value, and a second answer would take a draft with it.
+        if (arrived || loadValue === undefined) {
             return;
         }
 
@@ -474,24 +515,22 @@ function WholeValue({
 
         void loadValue(row.key, column).then((whole) => {
             if (live) {
-                setFetched({ cell, value: whole });
+                setFetched({ value: whole });
             }
         });
 
         return () => {
             live = false;
         };
-    }, [known, loadValue, row.key, column, cell]);
+    }, [arrived, loadValue, row.key, column]);
+
+    if (value !== undefined) {
+        return <ValueEditor column={columns[column]!} value={value} editable={editable} onCommit={onCommit} onDirtyChange={onDirtyChange} />;
+    }
 
     return (
-        <div className="flex h-72 min-h-0 flex-col overflow-hidden rounded-md border border-border bg-surface">
-            {value !== undefined ? (
-                <ValueEditor column={columns[column]!} value={value} editable={editable} onCommit={onCommit} onDirtyChange={onDirtyChange} />
-            ) : (
-                <div className="grid min-h-0 grow place-items-center text-xs text-text-muted">
-                    {waiting && loadValue !== undefined ? <Spinner size={14} label={t('value.loading')} /> : t('value.notLoaded')}
-                </div>
-            )}
+        <div className="grid min-h-0 grow place-items-center text-xs text-text-muted">
+            {fetched === null && loadValue !== undefined ? <Spinner size={14} label={t('value.loading')} /> : t('value.notLoaded')}
         </div>
     );
 }

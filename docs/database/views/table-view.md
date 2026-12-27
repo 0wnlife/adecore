@@ -76,9 +76,9 @@ The app tells the client about [changes from outside](/database/api/client#chang
 | Shape | Reloads the structure and page at once. The status bar says who changed it and when. | A banner names who changed it and counts the edits, with Reload. |
 | Rows | A banner names who changed them, with Reload. Later changes count up in the same banner. | The same banner as for a changed shape. |
 
-Reload asks before it drops edits. A change of another table is ignored.
+Reload asks before it drops edits. The rows and the structure load as one page. When that fails, the old page stays readable with Try again above it, and takes no edits until a new page is there. A change of another table is ignored.
 
-Submit works on while the banner is up. It first reads the edited cells again. If one holds another value than the page showed, nothing is saved, and a banner shows that value with Use theirs and Keep mine, one row at a time. After the last choice the view submits what is left. A cell the page only had a preview of is not compared, and neither is a row marked for deletion. Without an announced change, Submit writes the edited cells without this check.
+Submit works on while the banner is up. It first reads the edited cells again. If one holds another value than the page showed, nothing is saved, and a banner shows that value with Use theirs and Keep mine, one row at a time. After the last choice the view reads the cells once more and submits what is left. For a cell the page only has a preview of, the view compares with the whole value the edit started from. An edit that never read that value, such as a paste or NULL, always asks. A row marked for deletion is not compared. Without an announced change, Submit writes the edited cells without this check.
 
 The view finds rows by the row key: the primary key, else the first unique index over non-null columns. Generated columns are read only.
 
@@ -91,6 +91,8 @@ Fields edit into the same pending changes as the grid. Enter takes the edit, Esc
 ### Value editor
 
 A long text, JSON or binary value expands in place to its whole value. It shows Text, Formatted for JSON, or Hex, Text and UUID for binary, with the binary dump capped at 16 KiB. An editable value changes there, and Apply adds it as a pending edit after checking JSON and hex.
+
+Text that is not applied counts as an edit: Reload asks before it drops it. Until you apply or revert it, the record view stays on that row, and Submit, Revert and anything else that would replace the text do nothing and say so.
 
 ## Foreign keys
 

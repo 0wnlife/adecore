@@ -41,7 +41,7 @@ const toolbarProps: TableToolbarProps = {
     canRevertSelection: true,
     recordViewOpen: false,
     pendingCount: 0,
-    submitting: false,
+    busy: false,
     engine: 'sqlite',
     chips: [],
     columns,

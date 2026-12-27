@@ -7,13 +7,12 @@ const writable: Connection = { id: 'one', name: 'Notes', config: { engine: 'sqli
 const readOnly: Connection = { id: 'two', name: 'Notes', config: { engine: 'sqlite', path: '/var/data/notes.sqlite', readOnly: true } };
 
 describe('TableView', () => {
-    test('shows the loading state with a writable toolbar and no pending changes', () => {
+    test('shows the loading state, with nothing to add a row to yet and no pending changes', () => {
         const markup = render(<TableView connection={writable} schema="main" table="users" className="h-full" />);
         expect(markup).toContain('Loading rows');
         expect(markup).toContain('aria-label="Refresh"');
-        expect(markup).toContain('aria-label="Add row"');
         expect(markup).toContain('aria-label="More actions"');
-        expect(markup).not.toMatch(/aria-label="Add row" aria-disabled/);
+        expect(markup).toMatch(/aria-label="Add row" aria-disabled="true"/);
         expect(markup).not.toContain('Submit');
         expect(markup).not.toContain('>Revert<');
         expect(markup).toContain('h-full');

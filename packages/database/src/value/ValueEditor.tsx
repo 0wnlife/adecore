@@ -20,7 +20,7 @@ import { useMemo, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CODE_TEXT } from '../code-text.ts';
 import type { GridColumn } from '../grid/types.ts';
-import type { EditValue, Value } from '../protocol/index.ts';
+import type { EditValue } from '../protocol/index.ts';
 import { useReportDirty } from '../use-report-dirty.ts';
 import { editValueOf, sameDraft, sameSource, sourceOf, type Draft, type DraftProblem } from './draft.ts';
 import { hexDumpLines, parseHex } from './hex.ts';
@@ -33,7 +33,7 @@ const READING = `p-2 ${CODE_TEXT} text-text`;
 
 interface ValueEditorProps {
     column: GridColumn;
-    value: Value;
+    value: EditValue;
     editable: boolean;
     onCommit?(value: EditValue): void;
     /* The editor started or stopped holding a draft that is not applied. */

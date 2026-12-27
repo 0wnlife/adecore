@@ -278,7 +278,7 @@ export default {
         retry: 'Opnieuw proberen',
         dismiss: 'Sluiten',
         changed: 'De tabel is gewijzigd. Laad opnieuw om dit te zien.',
-        unapplied: 'Er is niets opgeslagen. Pas de tekst in het geopende veld eerst toe of draai die terug.',
+        unapplied: 'Pas de tekst in het geopende veld eerst toe of draai die terug.',
         outside: {
             table: '{{name}} heeft deze tabel gewijzigd.',
             database: '{{name}} heeft deze database gewijzigd.',
