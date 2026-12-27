@@ -78,7 +78,6 @@ import {
     setEdit,
     setInsertValue,
     toRowChanges,
-    valuesEqual,
     type PendingChanges,
     type RowSelectionRefs
 } from './pending.ts';
@@ -87,7 +86,7 @@ import { foreignKeyOf, referenceOf, type Reference } from './references.ts';
 import { TableStatusBar } from './TableStatusBar.tsx';
 import { TableToolbar } from './TableToolbar.tsx';
 import { useStoredLayout } from './useStoredLayout.ts';
-import { originalKey, useTablePage } from './useTablePage.ts';
+import { useTablePage } from './useTablePage.ts';
 import { useTableTransfer, type TransferNotice } from './useTableTransfer.ts';
 
 /* Where the width of the record view is kept, in pixels, for every table. */
@@ -186,8 +185,8 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
     const lifetime = useRef<AbortController | null>(null);
     const counter = useRef<AbortController | null>(null);
     const insertedBefore = useRef(0);
-    // Counts what throws the pending changes away or asks to, so a submit that is still checking them stops.
-    const discards = useRef(0);
+    // The conflict check of a submit that is still under way, until the changes are sent.
+    const check = useRef<AbortController | null>(null);
     // Counts what changed outside, so a submit checks again for a change that came in during its check.
     const outsideChanges = useRef(0);
     // Fields of the record view that hold a draft nobody applied, which is in no pending change yet either. All of one row, since the view stays on it.
@@ -357,6 +356,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
         return () => {
             controller.abort();
             counter.current?.abort();
+            check.current?.abort();
         };
     }, []);
 
@@ -368,8 +368,17 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
         insertedBefore.current = pending.inserts.length;
     }, [pending.inserts.length]);
 
+    /* What throws the pending changes away, or asks to, calls off a submit that has not sent them, and edits go on at once. */
+    const callOffCheck = (): void => {
+        if (check.current !== null) {
+            check.current.abort();
+            check.current = null;
+            setSubmitting(null);
+        }
+    };
+
     const discardPending = (): void => {
-        discards.current++;
+        callOffCheck();
         setPending(emptyPending);
         setSelected(NO_KEYS);
     };
@@ -393,7 +402,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
             return;
         }
 
-        discards.current++;
+        callOffCheck();
 
         if (unsaved === 0) {
             action();
@@ -532,7 +541,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
         }
     };
 
-    const commit = (rowKey: string, column: number, value: EditValue): void => {
+    const commit = (rowKey: string, column: number, value: EditValue, read?: Value): void => {
         const name = loaded?.columns[column]?.name;
         const row = parseRowKey(rowKey);
 
@@ -543,13 +552,13 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
         if (row.kind === 'inserted') {
             setPending((now) => setInsertValue(now, row.id, name, value));
         } else {
-            setPending((now) => setEdit(now, row.index, name, value, loaded.rows[row.index]![column] ?? null));
+            setPending((now) => setEdit(now, row.index, name, value, loaded.rows[row.index]![column] ?? null, read));
         }
     };
 
-    const commitFromGrid = (rowKey: string, column: number, value: EditValue): void => {
+    const commitFromGrid = (rowKey: string, column: number, value: EditValue, read?: Value): void => {
         if (!refuseForDrafts(drafts.some((cell) => cell.rowKey === rowKey && cell.column === column))) {
-            commit(rowKey, column, value);
+            commit(rowKey, column, value, read);
         }
     };
 
@@ -560,24 +569,19 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
             const name = loaded?.columns[column]?.name;
             const key = row.kind === 'loaded' && structure !== null && loaded !== null ? rowKeyOf(structure, loaded, row.index) : null;
 
-            if (page === null || row.kind !== 'loaded' || key === null || name === undefined) {
+            if (key === null || name === undefined) {
                 return undefined;
             }
 
             try {
-                const value = await session.cell(schema, table, key, name, { signal: lifetime.current?.signal });
-                const original = originalKey(row.index, name);
-                const agrees = !page.originals.has(original) || valuesEqual(page.originals.get(original), value);
-                page.originals.set(original, agrees ? value : undefined);
-
-                return value;
+                return await session.cell(schema, table, key, name, { signal: lifetime.current?.signal });
             } catch (error) {
                 setFailure(messageOf(error));
 
                 return undefined;
             }
         },
-        [page, loaded, structure, session, schema, table]
+        [loaded, structure, session, schema, table]
     );
 
     const refsOf = (keys: Iterable<string>): RowSelectionRefs => {
@@ -793,22 +797,23 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
         }
 
         const changes = toRowChanges(structure, loaded, submitted);
-        const discardsBefore = discards.current;
+        const checking = new AbortController();
+        check.current = checking;
         setSubmitting('checking');
         setFailure(null);
         setConflicts(null);
 
         try {
             if (outside !== null) {
-                const edited = { schema, table, structure, loaded, originals: page.originals, pending: submitted };
+                const edited = { schema, table, structure, loaded, pending: submitted };
                 let checked: number;
                 let found: EditConflict[];
 
                 do {
                     checked = outsideChanges.current;
-                    found = await findEditConflicts(session, edited, { signal: lifetime.current?.signal });
+                    found = await findEditConflicts(session, edited, { signal: checking.signal });
 
-                    if (discards.current !== discardsBefore) {
+                    if (checking.signal.aborted) {
                         return;
                     }
                 } while (checked !== outsideChanges.current);
@@ -822,6 +827,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
                 }
             }
 
+            check.current = null;
             setSubmitting('applying');
 
             if (changes.length > 0) {
@@ -833,9 +839,17 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
 
             tablePage.reload();
         } catch (error) {
+            if (checking.signal.aborted) {
+                return;
+            }
+
             setFailure(error instanceof DatabaseRequestError && error.code === 'conflict' ? conflictMessage(error, changes) : messageOf(error));
         } finally {
-            setSubmitting(null);
+            // Once called off, another submit may be under way.
+            if (!checking.signal.aborted) {
+                check.current = null;
+                setSubmitting(null);
+            }
         }
     };
 
@@ -1002,8 +1016,8 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
                                     kind: 'table',
                                     schema,
                                     table,
-                                    ...(applied.where === '' ? {} : { where: applied.where }),
-                                    ...(applied.orderBy === '' ? {} : { orderBy: applied.orderBy })
+                                    ...(page === null || page.where === '' ? {} : { where: page.where }),
+                                    ...(page === null || page.orderBy === '' ? {} : { orderBy: page.orderBy })
                                 })}
                                 queryMenu={queryMenu}
                                 menu={gridMenu}

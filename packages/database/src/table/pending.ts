@@ -12,11 +12,17 @@ interface InsertedRow {
  */
 export interface PendingChanges {
     readonly edits: Readonly<Record<number, Readonly<Record<string, EditValue>>>>;
+    /* The whole value an edit of a preview started from, by `originalKey`. An edit without one was made without reading the cell. */
+    readonly originals: Readonly<Record<string, Value>>;
     readonly inserts: readonly InsertedRow[];
     readonly deletes: ReadonlySet<number>;
 }
 
-export const emptyPending: PendingChanges = { edits: {}, inserts: [], deletes: new Set() };
+export const emptyPending: PendingChanges = { edits: {}, originals: {}, inserts: [], deletes: new Set() };
+
+export function originalKey(row: number, column: string): string {
+    return `${row}:${column}`;
+}
 
 /* How many row changes a submit sends: an edited row that is also deleted counts once, as the delete. */
 export function pendingCount(pending: PendingChanges): number {
@@ -35,13 +41,24 @@ export function valuesEqual(left: EditValue | undefined, right: EditValue | unde
     return left.kind === right.kind && (left.kind !== 'binary' || (right.kind === 'binary' && left.hex === right.hex));
 }
 
-/* Sets a cell of a loaded row; setting it back to what the row held removes the edit. */
-export function setEdit(pending: PendingChanges, row: number, column: string, value: EditValue, original: Cell): PendingChanges {
+/*
+ * Sets a cell of a loaded row; setting it back to what the row held removes the edit. `read` is the whole
+ * value the editor showed for a preview. The first edit of a cell decides it, since later ones start from that edit.
+ */
+export function setEdit(pending: PendingChanges, row: number, column: string, value: EditValue, original: Cell, read?: Value): PendingChanges {
     const { [row]: current = {}, ...others } = pending.edits;
     const { [column]: _replaced, ...kept } = current;
     const next = valuesEqual(value, valueOfCell(original)) ? kept : { ...kept, [column]: value };
 
-    return { ...pending, edits: Object.keys(next).length === 0 ? others : { ...others, [row]: next } };
+    const edits = Object.keys(next).length === 0 ? others : { ...others, [row]: next };
+
+    if (current[column] !== undefined) {
+        return { ...pending, edits };
+    }
+
+    const { [originalKey(row, column)]: _former, ...originals } = pending.originals;
+
+    return { ...pending, edits, originals: read === undefined ? originals : { ...originals, [originalKey(row, column)]: read } };
 }
 
 export function addInsertWith(pending: PendingChanges, values: Readonly<Record<string, EditValue>>): PendingChanges {

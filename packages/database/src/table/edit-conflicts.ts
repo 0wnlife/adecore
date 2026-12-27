@@ -1,7 +1,6 @@
 import { DatabaseRequestError, type DatabaseSession, type RequestOptions } from '../client/types.ts';
 import { valueOfCell, type RowKey, type RowsResult, type TableStructure, type Value } from '../protocol/index.ts';
-import { rowKeyOf, valuesEqual, type PendingChanges } from './pending.ts';
-import { originalKey, type TablePage } from './useTablePage.ts';
+import { originalKey, rowKeyOf, valuesEqual, type PendingChanges } from './pending.ts';
 
 /* A row a person edited in cells that no longer hold on the server what the page showed. */
 export interface EditConflict {
@@ -29,7 +28,6 @@ interface EditedPage {
     readonly table: string;
     readonly structure: TableStructure;
     readonly loaded: RowsResult;
-    readonly originals: TablePage['originals'];
     readonly pending: PendingChanges;
 }
 
@@ -42,7 +40,7 @@ interface EditedPage {
  */
 export async function findEditConflicts(
     session: DatabaseSession,
-    { schema, table, structure, loaded, originals, pending }: EditedPage,
+    { schema, table, structure, loaded, pending }: EditedPage,
     options?: RequestOptions
 ): Promise<EditConflict[]> {
     const checked = Object.entries(pending.edits)
@@ -58,7 +56,8 @@ export async function findEditConflicts(
             const changed = await Promise.all(
                 Object.entries(edits).map(async ([column, mine]): Promise<[string, Value] | null> => {
                     const index = loaded.columns.findIndex((entry) => entry.name === column);
-                    const shown = valueOfCell(loaded.rows[row]?.[index] ?? null) ?? originals.get(originalKey(row, column));
+                    const held = valueOfCell(loaded.rows[row]?.[index] ?? null);
+                    const shown = held === undefined ? pending.originals[originalKey(row, column)] : held;
                     const theirs = await session.cell(schema, table, key, column, options);
 
                     return valuesEqual(theirs, shown) || valuesEqual(theirs, mine) ? null : [column, theirs];

@@ -92,7 +92,7 @@ Fields edit into the same pending changes as the grid. Enter takes the edit, Esc
 
 A long text, JSON or binary value expands in place to its whole value. It shows Text, Formatted for JSON, or Hex, Text and UUID for binary, with the binary dump capped at 16 KiB. An editable value changes there, and Apply adds it as a pending edit after checking JSON and hex.
 
-Text that is not applied counts as an edit: Reload asks before it drops it. Until you apply or revert it, the record view stays on that row, and Submit, Revert and anything else that would replace the text do nothing and say so.
+Text that is not applied counts as an edit: Reload asks before it drops it. Until you apply or revert it, the record view stays on that row, and Submit, Revert and anything else that would replace the text do nothing and say so. Set NULL and Set DEFAULT in the menu of the field are off until then.
 
 ## Foreign keys
 

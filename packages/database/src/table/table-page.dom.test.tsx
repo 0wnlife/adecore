@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import type { DatabaseSelection } from '../actions.ts';
 import type { Connection } from '../client/types.ts';
 import type { RowsResult, TableStructure } from '../protocol/index.ts';
 import {
@@ -57,6 +58,7 @@ describe('the page of a table', () => {
     let recorded: RecordedTransport;
     let client: ReturnType<typeof clientOver>;
     let mounted: Mounted;
+    let captured: Extract<DatabaseSelection, { kind: 'rows' }> | null = null;
     /* Holds back the answers to a method while it is set. */
     let held: Partial<Record<string, Promise<void>>> = {};
 
@@ -122,7 +124,17 @@ describe('the page of a table', () => {
             return answer;
         });
 
-        mounted = await mount(<TableView connection={connection} schema="main" table="customers" />, { client });
+        captured = null;
+
+        mounted = await mount(<TableView connection={connection} schema="main" table="customers" />, {
+            client,
+            selectionAction: {
+                label: () => 'Capture',
+                run: (selection) => {
+                    captured = selection.kind === 'rows' ? selection : null;
+                }
+            }
+        });
         await waitFor(() => expect(cells()).toHaveLength(4));
         recorded.respond('apply', ({ changes }) => ({ affected: changes.length }));
     });
@@ -130,6 +142,52 @@ describe('the page of a table', () => {
     afterEach(async () => {
         await mounted.unmount();
         await client.dispose();
+    });
+
+    const capture = async (cell: HTMLElement): Promise<void> => {
+        await contextMenu(cell);
+        await click(byText('[role=menuitem]', 'Capture'));
+    };
+
+    const typeFilter = async (filter: string): Promise<HTMLInputElement> => {
+        const field = findAll('input')[0] as HTMLInputElement;
+        await focus(field);
+        await type(field, filter);
+        await press(field, 'Enter');
+
+        return field;
+    };
+
+    test('takes no edits while a query it was the answer to before is asked again', async () => {
+        const release = hold('rows');
+        recorded.respond('rows', () =>
+            pageOf([
+                [0, 'Zoe'],
+                [1, 'Ada']
+            ])
+        );
+        const field = await typeFilter('id > 0');
+        await press(field, 'Backspace');
+        expect(recorded.of('rows')).toHaveLength(3);
+
+        await doubleClick(cellWith('Ada'));
+        expect(findAll('[role=grid] input')).toEqual([]);
+        await click(byLabel('Add row'));
+        expect(cells()).toHaveLength(4);
+
+        await release();
+        await waitFor(() => expect(cells()).toEqual(['0', 'Zoe', '1', 'Ada']));
+        await edit('Ada', 'Ada L.');
+        await submit();
+        await waitFor(() => expect(applied()).toEqual([[{ kind: 'update', key: { id: 1 }, values: { name: 'Ada L.' } }]]));
+    });
+
+    test('says of a selection which query it came from, also once another one failed', async () => {
+        fail('rows', 'The rows failed.');
+        await typeFilter('id > 1');
+        await waitFor(() => expect(text()).toContain('The rows failed.'));
+        await capture(cellWith('Ada'));
+        expect(captured!.origin).toEqual({ kind: 'table', schema: 'main', table: 'customers' });
     });
 
     describe('that could not be replaced', () => {
@@ -248,6 +306,39 @@ describe('the page of a table', () => {
             expect(cellWith('Ada L.')).toBeDefined();
         });
 
+        test.each([
+            ['Discard and reload', ['7', 'Zoe'], 'Zoe'],
+            ['Cancel', ['1', 'mine', '2', 'Linus'], 'Linus']
+        ])('takes edits again at once after %s, while the check is still under way', async (answer, shown, next) => {
+            await edit('Ada', 'mine');
+            await rowsChanged();
+            recorded.respond('cell', () => ({ value: 'Ada' }));
+            const release = hold('cell');
+            await submit();
+            recorded.respond('rows', () => pageOf([[7, 'Zoe']]));
+            await refresh();
+            await click(byText('[role=dialog] button', answer));
+            await waitFor(() => expect(cells()).toEqual(shown));
+            await edit(next, 'later');
+            expect(cellWith('later')).toBeDefined();
+
+            await release();
+            expect(applied()).toEqual([]);
+            expect(cellWith('later')).toBeDefined();
+            expect(findAll('[role=alert]')).toEqual([]);
+        });
+
+        test('goes by a NULL like by any other value', async () => {
+            await showRows(pageOf([[1, null]]));
+            await doubleClick(findAll('[role=gridcell]')[1]!);
+            await type(find('[role=grid] input') as HTMLInputElement, 'mine');
+            await press(find('[role=grid] input'), 'Enter');
+            await rowsChanged();
+            recorded.respond('cell', () => ({ value: null }));
+            await submit();
+            await waitFor(() => expect(applied()).toEqual([[{ kind: 'update', key: { id: 1 }, values: { name: 'mine' } }]]));
+        });
+
         test('checks again when something changed during the check', async () => {
             await edit('Ada', 'Ada L.');
             await rowsChanged();
@@ -276,6 +367,57 @@ describe('the page of a table', () => {
 
             await submit();
             await waitFor(() => expect(text()).toContain("changed in the meantime: name = 'cut-A'."));
+            expect(applied()).toEqual([]);
+        });
+
+        describe.each([
+            ['the grid', '[role=grid] input', () => doubleClick(findAll('[role=gridcell]')[1]!)],
+            [
+                'the record view',
+                `${FIELDS} input[aria-label="name"]`,
+                async () => {
+                    await click(byLabel('Record view'));
+                    await focus(byLabel('name'));
+                }
+            ]
+        ])('edited in %s', (_, field, open) => {
+            const editPreview = async (): Promise<void> => {
+                await showRows(pageOf([[1, { kind: 'longText', preview: 'long', length: 6 }]]));
+                recorded.respond('cell', () => ({ value: 'long A' }));
+                await open();
+                await waitFor(() => expect((find(field) as HTMLInputElement).value).toBe('long A'));
+                await type(find(field) as HTMLInputElement, 'mine');
+                await press(find(field), 'Enter');
+                await rowsChanged();
+            };
+
+            test('is saved when the whole of it is still what the edit started from', async () => {
+                await editPreview();
+                await submit();
+                await waitFor(() => expect(applied()).toHaveLength(1));
+            });
+
+            test('is asked about when the rest of it changed', async () => {
+                await editPreview();
+                recorded.respond('cell', () => ({ value: 'long B' }));
+                await submit();
+                await waitFor(() => expect(byText('button', 'Keep mine')).toBeDefined());
+                expect(applied()).toEqual([]);
+            });
+        });
+
+        test('takes no other read of it for the value an edit started from', async () => {
+            recorded.respond('structure', () => structureOf({ columns: customers.columns.map((column) => ({ ...column, nullable: true })) }));
+            await showRows(pageOf([[1, { kind: 'longText', preview: 'long', length: 6 }]]));
+            const cell = findAll('[role=gridcell]')[1]!;
+            await capture(cell);
+            await contextMenu(cell);
+            await click(byText('[role=menuitem]', /^Set NULL/));
+            await rowsChanged();
+            recorded.respond('cell', () => ({ value: 'long B' }));
+            expect(await captured!.text('tsv')).toBe('long B');
+            await submit();
+            await waitFor(() => expect(byText('button', 'Keep mine')).toBeDefined());
             expect(applied()).toEqual([]);
         });
 
@@ -309,6 +451,19 @@ describe('the page of a table', () => {
         expect(recorded.of('cell')).toEqual([]);
         await submit();
         await waitFor(() => expect(applied()).toEqual([[{ kind: 'update', key: { id: 1 }, values: { name: value } }]] as never));
+    });
+
+    test('is saved after the same bytes were applied in another spelling', async () => {
+        const columns = [customers.columns[0]!, { ...customers.columns[1]!, kind: 'binary' as const, type: 'BLOB' }];
+        recorded.respond('structure', () => structureOf({ columns }));
+        await showRows(pageOf([[1, { kind: 'binary', hex: 'abcd', length: 2 }]], 'name', 'binary'));
+        await edit('1', '9');
+        await openField();
+        await type(editor(), 'AB CD');
+        await apply();
+        expect(editor().value).toBe('abcd');
+        await submit();
+        await waitFor(() => expect(applied()).toEqual([[{ kind: 'update', key: { id: 1 }, values: { id: 9 } }]]));
     });
 
     describe('with a draft in an opened field', () => {
@@ -366,6 +521,12 @@ describe('the page of a table', () => {
             await revertAll();
             kept();
             expect(cellWith('9')).toBeDefined();
+        });
+
+        test('stays when NULL or DEFAULT is picked in the menu of its own field', async () => {
+            await click(findAll(`${FIELDS} button[aria-label="More actions"]`)[0]!);
+            await click(byText('[role=menuitem]', 'Set DEFAULT'));
+            expect(editor().value).toBe('mine\nstill');
         });
 
         test('lets go once it is reverted', async () => {

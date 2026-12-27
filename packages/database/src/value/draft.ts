@@ -28,7 +28,8 @@ function textOf(value: Exclude<Value, null>): string {
     return typeof value === 'object' ? value.hex : String(value);
 }
 
-function originalOf(value: EditValue): Draft {
+/* A value as the editor writes it. */
+export function originalOf(value: EditValue): Draft {
     if (value === null) {
         return { text: '', mode: 'null' };
     }

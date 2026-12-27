@@ -44,7 +44,8 @@ interface RecordViewProps {
     focusedColumn: number | null;
     /* Lets a field be edited; the rows that are `locked` stay as they are. */
     editable?: boolean;
-    onCommit?(rowKey: string, column: number, value: EditValue): void;
+    /* `read` is the whole value the edit started from when the cell is a preview. */
+    onCommit?(rowKey: string, column: number, value: EditValue, read?: Value): void;
     /* The whole value of a field that is only a preview. Resolves `undefined` when it cannot be had. */
     loadValue?(rowKey: string, column: number): Promise<Value | undefined>;
     /* Told when a copy holds a cut-off value. */
@@ -74,6 +75,8 @@ interface Editing {
     draft: string;
     initial: string;
     loading: boolean;
+    /* The whole value of a preview, which the draft started from. */
+    read?: Value;
 }
 
 const NO_DRAFTS: readonly FocusedCell[] = [];
@@ -137,6 +140,7 @@ export function RecordView({
     const blocks = useRef<(HTMLElement | null)[]>([]);
     const [editing, setEditing] = useState<Editing | null>(null);
     const [opened, setOpened] = useState<ReadonlySet<number>>(() => new Set());
+    const [shownVersion, setShownVersion] = useState(fieldsVersion);
     const row = index >= 0 ? rows[index] : undefined;
     const enumTypes = useMemo(() => columns.map((column) => parseEnumType(column.type)), [columns]);
     const apple = isApplePlatform();
@@ -152,6 +156,11 @@ export function RecordView({
         setEditing(null);
     }
 
+    if (shownVersion !== fieldsVersion) {
+        setShownVersion(fieldsVersion);
+        setEditing(null);
+    }
+
     useReportDirty(editing !== null && editing.draft !== editing.initial, onEditingChange);
 
     const canEdit = (target: GridRow, column: number): boolean =>
@@ -160,7 +169,7 @@ export function RecordView({
     /* An unchanged draft stays open, since the field may keep the focus and only a focus fetches the whole value of a preview. */
     const commitDraft = (): void => {
         if (editing !== null && !editing.loading && editing.draft !== editing.initial) {
-            onCommit?.(editing.rowKey, editing.column, parseDraft(editing.draft, columns[editing.column]!.kind));
+            onCommit?.(editing.rowKey, editing.column, parseDraft(editing.draft, columns[editing.column]!.kind), editing.read);
             setEditing(null);
         }
     };
@@ -172,9 +181,9 @@ export function RecordView({
 
     const holdsDraft = (target: GridRow, column: number): boolean => drafts.some((cell) => cell.rowKey === target.key && cell.column === column);
 
-    const commitValue = (target: GridRow, column: number, value: EditValue): void => {
+    const commitValue = (target: GridRow, column: number, value: EditValue, read?: Value): void => {
         if (canEdit(target, column)) {
-            onCommit?.(target.key, column, value);
+            onCommit?.(target.key, column, value, read);
         }
     };
 
@@ -208,7 +217,7 @@ export function RecordView({
 
             const text = draftOf(value);
 
-            return { ...started, draft: text, initial: text, loading: false };
+            return { ...started, draft: text, initial: text, loading: false, read: value };
         });
     };
 
@@ -400,7 +409,7 @@ export function RecordView({
                                             columns={columns}
                                             editable={editableField}
                                             loadValue={loadValue}
-                                            onCommit={(value) => commitValue(row, position, value)}
+                                            onCommit={(value, read) => commitValue(row, position, value, read)}
                                             onDirtyChange={(dirty) => onDraftChange?.(cellKey, dirty)}
                                         />
                                     ) : enumType !== null ? (
@@ -478,7 +487,7 @@ interface WholeValueProps {
     columns: readonly GridColumn[];
     editable: boolean;
     loadValue?(rowKey: string, column: number): Promise<Value | undefined>;
-    onCommit(value: EditValue): void;
+    onCommit(value: EditValue, read?: Value): void;
     onDirtyChange?(dirty: boolean): void;
 }
 
@@ -525,7 +534,9 @@ function FetchedValue({ row, column, columns, editable, loadValue, onCommit, onD
     }, [arrived, loadValue, row.key, column]);
 
     if (value !== undefined) {
-        return <ValueEditor column={columns[column]!} value={value} editable={editable} onCommit={onCommit} onDirtyChange={onDirtyChange} />;
+        return (
+            <ValueEditor column={columns[column]!} value={value} editable={editable} onCommit={(next) => onCommit(next, value)} onDirtyChange={onDirtyChange} />
+        );
     }
 
     return (

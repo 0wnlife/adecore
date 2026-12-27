@@ -89,8 +89,8 @@ export interface DataGridProps {
     /* The selected rows by key. Without it the grid keeps the selection itself. */
     selectedKeys?: ReadonlySet<string>;
     onSelectedKeysChange?(keys: ReadonlySet<string>): void;
-    /* A cell was edited, or set to NULL or DEFAULT from its menu. */
-    onCommit?(rowKey: string, column: number, value: EditValue): void;
+    /* A cell was edited, or set to NULL or DEFAULT from its menu. `read` is the whole value the edit started from when the cell is a preview; without it nothing was read. */
+    onCommit?(rowKey: string, column: number, value: EditValue, read?: Value): void;
     /* The whole value of a cell that is only a preview, which editing and copying need. Resolves `undefined` when it cannot be had, which cancels the edit. */
     loadValue?(rowKey: string, column: number): Promise<Value | undefined>;
     /* A copy that kept some values cut off, which the grid has no place of its own to say. */
@@ -258,6 +258,7 @@ export function DataGrid({
     if (menuVersion !== pageVersion) {
         setMenuVersion(pageVersion);
         setMenuTarget(null);
+        setEditing(null);
     }
 
     const reportedLayout = useRef<GridLayout>(captureLayout(columns, layout));
@@ -422,7 +423,7 @@ export function DataGrid({
             const value = row === undefined || column === undefined || !canWrite(target) ? undefined : valueFor(target, column);
 
             if (row !== undefined && value !== undefined) {
-                onCommit?.(row.key, target.column, value);
+                onCommit?.(row.key, target.column, value, target.row === editing?.row && target.column === editing.column ? editing.read : undefined);
             }
         }
     };
@@ -550,7 +551,7 @@ export function DataGrid({
 
             const text = draftOf(value);
 
-            return { ...started, draft: text, initial: text, loading: false };
+            return { ...started, draft: text, initial: text, loading: false, read: value };
         });
     };
 
@@ -568,7 +569,7 @@ export function DataGrid({
             if (fill || editing.fill) {
                 writeCells(fillTargets(editing), (_, target) => parseDraft(editing.draft, target.kind));
             } else if (editing.draft !== editing.initial) {
-                onCommit?.(row.key, editing.column, parseDraft(editing.draft, column.kind));
+                onCommit?.(row.key, editing.column, parseDraft(editing.draft, column.kind), editing.read);
             }
         }
 

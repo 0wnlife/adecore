@@ -1,7 +1,7 @@
 import { messageOf } from '@adecore/ui';
 import { useCallback, useRef } from 'react';
 import type { DatabaseSession } from '../client/types.ts';
-import type { RowsResult, TableStructure, Value } from '../protocol/index.ts';
+import type { RowsResult, TableStructure } from '../protocol/index.ts';
 import { useLoaded } from './useLoaded.ts';
 
 /*
@@ -13,15 +13,13 @@ export interface TablePage {
     readonly structure: TableStructure | null;
     readonly structureError: string | null;
     readonly rows: RowsResult;
-    readonly offset: number;
-    /* The whole values read of cells the page only has a preview of, by `originalKey`. `undefined` when two reads did not agree. */
-    readonly originals: Map<string, Value | undefined>;
-}
-
-interface PageQuery {
+    /* What was asked for, which the query on screen may be ahead of. */
     readonly where: string;
     readonly orderBy: string;
     readonly offset: number;
+}
+
+interface PageQuery extends Pick<TablePage, 'where' | 'orderBy' | 'offset'> {
     readonly limit: number;
 }
 
@@ -35,10 +33,6 @@ interface TablePageState {
     reload(): void;
     /* The structure may have changed, so whichever page loads next reads it again. */
     expireStructure(): void;
-}
-
-export function originalKey(row: number, column: string): string {
-    return `${row}:${column}`;
 }
 
 export function useTablePage(session: DatabaseSession, schema: string, table: string, { where, orderBy, offset, limit }: PageQuery): TablePageState {
@@ -74,7 +68,7 @@ export function useTablePage(session: DatabaseSession, schema: string, table: st
                 known.current = { version, structure: shape.structure };
             }
 
-            return { ...shape, rows, offset, originals: new Map() };
+            return { ...shape, rows, where, orderBy, offset };
         },
         JSON.stringify([where, orderBy, offset, limit])
     );
