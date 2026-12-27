@@ -27,7 +27,7 @@ export function pendingCount(pending: PendingChanges): number {
     return Object.keys(pending.edits).filter((row) => !pending.deletes.has(Number(row))).length + pending.inserts.length + pending.deletes.size;
 }
 
-function valuesEqual(left: EditValue | undefined, right: EditValue | undefined): boolean {
+export function valuesEqual(left: EditValue | undefined, right: EditValue | undefined): boolean {
     if (left === undefined || right === undefined) {
         return false;
     }
@@ -79,6 +79,14 @@ export function revertRow(pending: PendingChanges, row: number): PendingChanges 
     deletes.delete(row);
 
     return { ...pending, edits, deletes };
+}
+
+/* Drops the edits of these columns of one row and keeps its others. */
+export function dropEdits(pending: PendingChanges, row: number, columns: readonly string[]): PendingChanges {
+    const { [row]: current = {}, ...others } = pending.edits;
+    const kept = Object.entries(current).filter(([column]) => !columns.includes(column));
+
+    return { ...pending, edits: kept.length === 0 ? others : { ...others, [row]: Object.fromEntries(kept) } };
 }
 
 export interface RowSelectionRefs {
@@ -152,7 +160,7 @@ export function toRowChanges(structure: TableStructure, loaded: LoadedRows, pend
     return [...updates, ...deletes, ...inserts];
 }
 
-function keyValueText(value: Value): string {
+export function valueText(value: Value): string {
     if (value === null) {
         return 'NULL';
     }
@@ -166,6 +174,6 @@ function keyValueText(value: Value): string {
 
 export function describeKey(key: RowKey): string {
     return Object.entries(key)
-        .map(([column, value]) => `${column} = ${keyValueText(value)}`)
+        .map(([column, value]) => `${column} = ${valueText(value)}`)
         .join(', ');
 }

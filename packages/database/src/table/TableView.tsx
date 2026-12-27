@@ -16,7 +16,7 @@ import {
 import { formatNumber } from '@adecore/ui/format';
 import clsx from 'clsx';
 import type { TFunction } from 'i18next';
-import { ArrowDownWideNarrow, ArrowUpRight, CircleAlert, CircleCheck, CopyPlus, Download, Filter, FilterX, RefreshCw, Trash2, Undo2 } from 'lucide-react';
+import { ArrowDownWideNarrow, ArrowUpRight, CircleAlert, CircleCheck, CopyPlus, Download, Filter, FilterX, Trash2, Undo2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { DatabaseNotice } from '../actions.ts';
@@ -39,7 +39,7 @@ import { valueOfCell, type EditValue, type RowChange, type TableStructure, type 
 import type { LiteralValue, SqlTarget } from '../sql.ts';
 import { parseStoredSize } from '../stored-size.ts';
 import { useReportDirty } from '../use-report-dirty.ts';
-import { useSchemaChange } from '../use-schema-change.ts';
+import { useRowsChange, useSchemaChange } from '../use-schema-change.ts';
 import { useStableCallback } from '../use-stable-callback.ts';
 import {
     addChip,
@@ -56,14 +56,18 @@ import {
     type CommandColumn,
     type FilterChip
 } from './command-field.ts';
+import { findEditConflicts, type EditConflict } from './edit-conflicts.ts';
 import { buildGridColumns, buildGridRows, cloneValues, parseRowKey } from './grid-rows.ts';
 import { importableColumns } from './import-mapping.ts';
 import { ImportDialog } from './ImportDialog.tsx';
 import { layoutStorageKey } from './layout-store.ts';
+import { addOutsideChange, type OutsideChange } from './outside-change.ts';
+import { ConflictBanner, OutsideBanner } from './OutsideBanners.tsx';
 import { DEFAULT_PAGE_SIZE, lastPageOffset, pageBounds } from './paging.ts';
 import {
     addInsertWith,
     describeKey,
+    dropEdits,
     emptyPending,
     hasRowChanges,
     isPendingEmpty,
@@ -200,8 +204,11 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
     const [counting, setCounting] = useState(false);
     const [submitting, setSubmitting] = useState(false);
     const [failure, setFailure] = useState<string | null>(null);
-    const [shapeChanged, setShapeChanged] = useState(false);
-    const [discard, setDiscard] = useState<{ run(): void } | null>(null);
+    const [outside, setOutside] = useState<OutsideChange | null>(null);
+    const [updated, setUpdated] = useState<{ name: string; at: number } | null>(null);
+    // The rows a person still has to choose for, and the edits they were found in: another edit makes them old.
+    const [conflicts, setConflicts] = useState<{ rows: readonly EditConflict[]; pending: PendingChanges } | null>(null);
+    const [discard, setDiscard] = useState<{ reloads: boolean; run(): void } | null>(null);
     const [focus, setFocus] = useState<FocusedCell | null>(null);
     const [recordOpen, setRecordOpen] = useState(false);
     const [recordWidth, setRecordWidth] = useState(() => parseStoredSize(storage?.get(RECORD_WIDTH_KEY), Number.MIN_VALUE));
@@ -236,6 +243,11 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
     if (loaded !== selectedOn) {
         setSelectedOn(loaded);
         setSelected(NO_KEYS);
+
+        // Whatever changed in the rows is in the page that just came in.
+        if (outside?.kind === 'rows') {
+            setOutside(null);
+        }
     }
 
     const readOnlyReason = readOnlyReasonOf(connection, structure, t);
@@ -264,7 +276,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
             if (isPendingEmpty(pending)) {
                 rowsLoad.reload();
             } else {
-                setShapeChanged(true);
+                setOutside((now) => addOutsideChange(now, 'rows', { table }, Date.now()));
             }
         },
         report:
@@ -307,13 +319,30 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
 
     const sqlTarget = useMemo((): SqlTarget => ({ engine, schema, table }), [engine, schema, table]);
 
-    useSchemaChange(connection.id, schema, () => {
+    useSchemaChange(connection.id, schema, (change) => {
+        if (change.table !== undefined && change.table !== table) {
+            return;
+        }
+
         if (isPendingEmpty(pending)) {
             setCounted(null);
+            setOutside(null);
+            setUpdated(change.by === undefined ? null : { name: change.by.name, at: Date.now() });
             structureLoad.reload();
             rowsLoad.reload();
         } else {
-            setShapeChanged(true);
+            setOutside((now) => addOutsideChange(now, 'schema', change, Date.now()));
+        }
+    });
+
+    useRowsChange(connection.id, schema, table, (change) => {
+        setCounted(null);
+
+        // A page on its way may have been read before the change, and there is nothing on screen yet to keep in place.
+        if (rowsLoad.loading && isPendingEmpty(pending)) {
+            rowsLoad.reload();
+        } else {
+            setOutside((now) => addOutsideChange(now, 'rows', change, Date.now()));
         }
     });
 
@@ -343,11 +372,12 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
     };
 
     /* Anything that replaces the page asks first when it would throw pending changes away. */
-    const guard = (action: () => void): void => {
+    const guard = (action: () => void, reloads = false): void => {
         if (isPendingEmpty(pending)) {
             action();
         } else {
             setDiscard({
+                reloads,
                 run: () => {
                     discardPending();
                     action();
@@ -423,10 +453,11 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
         guard(() => {
             setCounted(null);
             setFailure(null);
-            setShapeChanged(false);
+            setOutside(null);
+            setUpdated(null);
             structureLoad.reload();
             rowsLoad.reload();
-        });
+        }, true);
     };
 
     const goToPage = (nextOffset: number): void => {
@@ -680,19 +711,40 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
         return t('table.conflict', { number: formatNumber(error.change + 1), row: describeKey(change.key) });
     };
 
-    const submit = async (): Promise<void> => {
+    /* `chosen` when a person said for each conflict which value stays. */
+    const submit = async (submitted: PendingChanges, chosen: boolean): Promise<void> => {
         if (structure === null || loaded === null) {
             return;
         }
 
-        const changes = toRowChanges(structure, loaded, pending);
+        const changes = toRowChanges(structure, loaded, submitted);
         setSubmitting(true);
         setFailure(null);
+        setConflicts(null);
 
         try {
-            await session.apply(schema, table, changes);
+            if (outside !== null && !chosen) {
+                const found = await findEditConflicts(session, { schema, table, structure, loaded, pending: submitted }, { signal: lifetime.current?.signal });
+
+                if (found.length > 0) {
+                    setConflicts({ rows: found, pending: submitted });
+
+                    return;
+                }
+            }
+
+            if (changes.length > 0) {
+                await session.apply(schema, table, changes);
+            }
+
             discardPending();
             setCounted(null);
+
+            if (outside !== null) {
+                setOutside(null);
+                structureLoad.reload();
+            }
+
             rowsLoad.reload();
         } catch (error) {
             setFailure(error instanceof DatabaseRequestError && error.code === 'conflict' ? conflictMessage(error, changes) : messageOf(error));
@@ -700,6 +752,20 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
             setSubmitting(false);
         }
     };
+
+    /* Settles the first conflict; the last one sends what is left. */
+    const settleConflict = (next: PendingChanges): void => {
+        const rest = conflicts?.rows.slice(1) ?? [];
+        setPending(next);
+
+        if (rest.length > 0) {
+            setConflicts({ rows: rest, pending: next });
+        } else {
+            void submit(next, true);
+        }
+    };
+
+    const conflict = conflicts !== null && conflicts.pending === pending ? conflicts.rows[0] : undefined;
 
     const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
         // A dialog opened from here is a portal, so its events reach this handler through React, not through the DOM.
@@ -754,7 +820,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
                 onPageSizeChange={changePageSize}
                 onFirstPage={() => goToPage(0)}
                 onLastPage={() => void goToLast()}
-                onSubmit={() => void submit()}
+                onSubmit={() => void submit(pending, false)}
                 onRevert={discardPending}
             />
             {notice !== null && (
@@ -770,13 +836,14 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
                     )}
                 </Banner>
             )}
-            {shapeChanged && (
-                <Banner icon={RefreshCw} tone="neutral" message={t('table.changed')} className="shrink-0 pt-2">
-                    <Button size="xs" onClick={refresh}>
-                        {t('table.reload')}
-                    </Button>
-                </Banner>
+            {conflict !== undefined && (
+                <ConflictBanner
+                    conflict={conflict}
+                    onUseTheirs={() => settleConflict(dropEdits(pending, conflict.row, Object.keys(conflict.theirs)))}
+                    onKeepMine={() => settleConflict(pending)}
+                />
             )}
+            {outside !== null && conflict === undefined && <OutsideBanner change={outside} edits={changeCount} onReload={refresh} />}
             {transfer.notice !== null && <TransferBanner notice={transfer.notice} onCancel={transfer.cancelExport} onDismiss={transfer.dismiss} />}
             {loaded === null ? (
                 <PanelEmpty busy={notice === null}>{notice === null ? t('table.loading') : t('table.notLoaded')}</PanelEmpty>
@@ -855,6 +922,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
                         bounds={bounds}
                         counting={counting}
                         selection={selectionFigures}
+                        updated={updated}
                         onCount={() => void countRows()}
                         onPrevious={() => goToPage(offset - pageSize)}
                         onNext={() => goToPage(bounds.to)}
@@ -881,9 +949,9 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
             <PromptDialog
                 open={discard !== null}
                 danger
-                title={t('table.discard.title')}
-                description={t('table.discard.description')}
-                confirmLabel={t('table.discard.confirm')}
+                title={t('table.discard.title', { count: changeCount, formatted: formatNumber(changeCount) })}
+                description={t(discard?.reloads === true ? 'table.discard.reloadDescription' : 'table.discard.description')}
+                confirmLabel={t(discard?.reloads === true ? 'table.discard.reloadConfirm' : 'table.discard.confirm')}
                 onConfirm={() => {
                     discard?.run();
                     setDiscard(null);

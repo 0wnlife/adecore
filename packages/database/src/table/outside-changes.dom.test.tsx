@@ -1,0 +1,201 @@
+import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
+import type { Connection, RowsChange, SchemaChange } from '../client/types.ts';
+import {
+    byLabel,
+    byText,
+    click,
+    clientOver,
+    doubleClick,
+    find,
+    findAll,
+    mount,
+    perform,
+    press,
+    recordTransport,
+    type,
+    waitFor,
+    type Mounted,
+    type RecordedTransport
+} from '../testing/dom/harness.tsx';
+import { SHOP_PATH, shopDatabase } from '../testing/dom/shop.ts';
+import { fakeDatabaseTransport } from '../testing/index.ts';
+import { TableView } from './TableView.tsx';
+
+const connection: Connection = { id: 'one', name: 'Shop', config: { engine: 'sqlite', path: SHOP_PATH } };
+const here = { connectionId: 'one', schema: 'main', table: 'customers' };
+const by = { name: 'Order totals' };
+
+describe('a table that changes outside the view', () => {
+    let recorded: RecordedTransport;
+    let client: ReturnType<typeof clientOver>;
+    let mounted: Mounted;
+    /* Holds back every page that is asked for while it is set. */
+    let held: Promise<void> | null = null;
+
+    const rowsChanged = (change: RowsChange = { ...here, by }): Promise<void> => perform(() => client.notifyRowsChange(change));
+    const shapeChanged = (change: SchemaChange = { ...here, by }): Promise<void> => perform(() => client.notifySchemaChange(change));
+    const page = (): string => document.body.textContent ?? '';
+    const reads = (): number => recorded.of('rows').length;
+    const cellWith = (text: string): HTMLElement => findAll('[role=gridcell]').find((cell) => cell.textContent === text)!;
+
+    const edit = async (from: string, to: string): Promise<void> => {
+        await doubleClick(cellWith(from));
+        const field = find('[role=grid] input, [role=grid] textarea') as HTMLInputElement;
+        await type(field, to);
+        await press(field, 'Enter');
+    };
+
+    const submit = (): Promise<void> => click(findAll('button').find((button) => button.textContent!.startsWith('Submit'))!);
+
+    beforeEach(async () => {
+        setSystemTime(new Date(2026, 0, 5, 14, 2));
+        recorded = recordTransport(fakeDatabaseTransport({ databases: { [SHOP_PATH]: shopDatabase } }));
+        client = clientOver(async (request) => {
+            const answer = await recorded.transport(request);
+
+            if (request.method === 'rows') {
+                await held;
+            }
+
+            return answer;
+        });
+        mounted = await mount(<TableView connection={connection} schema="main" table="customers" />, { client });
+        await waitFor(() => expect(findAll('[role=gridcell]').length).toBeGreaterThan(0));
+    });
+
+    afterEach(async () => {
+        setSystemTime();
+        await mounted.unmount();
+        await client.dispose();
+    });
+
+    test('says who changed the rows and loads them only when asked', async () => {
+        const before = reads();
+        await rowsChanged();
+
+        expect(page()).toContain('Order totals changed rows here.');
+        expect(reads()).toBe(before);
+
+        await click(byText('button', 'Reload'));
+        await waitFor(() => expect(reads()).toBe(before + 1));
+        await waitFor(() => expect(page()).not.toContain('changed rows here'));
+        expect(findAll('[role=dialog]')).toEqual([]);
+    });
+
+    test('counts changes that follow each other in one message, and names nobody once there are two', async () => {
+        await rowsChanged();
+        setSystemTime(new Date(2026, 0, 5, 14, 30));
+        await rowsChanged();
+        expect(page()).toMatch(/Order totals changed rows here 2 times since 0?2:02 PM\.|Order totals changed rows here 2 times since 14:02\./);
+
+        await rowsChanged({ ...here, by: { name: 'Nightly import' } });
+        expect(page()).toContain('The table changed. Reload to see it.');
+        expect(page()).not.toContain('Order totals');
+    });
+
+    test('reads a page again that was still on its way, without a message', async () => {
+        const before = reads();
+        let release = (): void => undefined;
+        held = new Promise((resolve) => (release = resolve));
+        await click(byLabel('Refresh'));
+        await rowsChanged();
+        held = null;
+        await perform(release);
+
+        await waitFor(() => expect(reads()).toBe(before + 2));
+        expect(page()).not.toContain('Order totals');
+    });
+
+    test('leaves a change of another table, schema or connection alone', async () => {
+        const before = reads();
+        await rowsChanged({ ...here, table: 'orders', by });
+        await rowsChanged({ ...here, schema: 'other', by });
+        await rowsChanged({ ...here, connectionId: 'two', by });
+        await shapeChanged({ ...here, table: 'orders', by });
+
+        expect(page()).not.toContain('Order totals');
+        expect(reads()).toBe(before);
+    });
+
+    test('says a change without a table is one of the database', async () => {
+        await rowsChanged({ connectionId: 'one', by });
+        expect(page()).toContain('Order totals changed this database.');
+    });
+
+    test('opens what the author did from their name', async () => {
+        let opened = 0;
+        await rowsChanged({ ...here, by: { name: 'Order <b>totals</b>', open: () => void opened++ } });
+        await click(byText('button', 'Order <b>totals</b>'));
+        expect(opened).toBe(1);
+    });
+
+    test('shows a new shape at once without edits, and the status bar says whose it is', async () => {
+        const before = reads();
+        await shapeChanged();
+        await waitFor(() => expect(reads()).toBe(before + 1));
+        expect(find('footer').textContent).toContain('Updated by Order totals');
+        expect(page()).not.toContain('changed this table');
+    });
+
+    test('keeps the edits, counts them, and asks before a reload throws them away', async () => {
+        await edit('Ada', 'Ada L.');
+        await click(byLabel('Add row'));
+        const before = reads();
+        await shapeChanged();
+        expect(page()).toContain('Order totals changed this table. Your 2 edits are still here.');
+
+        await click(byText('button', 'Reload'));
+        expect(find('[role=dialog]').textContent).toContain('Discard your 2 edits?');
+        expect(reads()).toBe(before);
+
+        await click(byText('[role=dialog] button', 'Discard and reload'));
+        await waitFor(() => expect(reads()).toBe(before + 1));
+        expect(page()).not.toContain('Order totals changed');
+    });
+
+    describe('with an edit in a cell somebody else changed too', () => {
+        // What another session did to the first row while its page stood here.
+        const theirs = (name: string): void => recorded.respond('cell', ({ key }) => ({ value: key.id === 1 ? name : 'Linus' }));
+
+        beforeEach(async () => {
+            recorded.respond('apply', ({ changes }) => ({ affected: changes.length }));
+            await edit('Ada', 'Mine');
+            await edit('Linus', 'Also mine');
+            theirs('Theirs');
+        });
+
+        const applied = () => recorded.of('apply').map((request) => request.params.changes);
+
+        test('saves nothing and shows what the row holds now', async () => {
+            await rowsChanged();
+            await submit();
+            await waitFor(() => expect(page()).toContain("Nothing was saved. Row id = 1 changed in the meantime: name = 'Theirs'."));
+            expect(applied()).toEqual([]);
+        });
+
+        test('Use theirs drops that edit and saves the others', async () => {
+            await rowsChanged();
+            await submit();
+            await waitFor(() => expect(byText('button', 'Use theirs')).toBeDefined());
+            await click(byText('button', 'Use theirs'));
+
+            await waitFor(() => expect(applied()).toEqual([[{ kind: 'update', key: { id: 2 }, values: { name: 'Also mine' } }]]));
+            await waitFor(() => expect(page()).not.toContain('Order totals'));
+        });
+
+        test('Keep mine saves every edit', async () => {
+            await rowsChanged();
+            await submit();
+            await waitFor(() => expect(byText('button', 'Keep mine')).toBeDefined());
+            await click(byText('button', 'Keep mine'));
+
+            await waitFor(() => expect(applied()[0]).toHaveLength(2));
+        });
+
+        test('reads no cell again when nobody said the table changed', async () => {
+            await submit();
+            await waitFor(() => expect(applied()).toHaveLength(1));
+            expect(recorded.of('cell')).toEqual([]);
+        });
+    });
+});

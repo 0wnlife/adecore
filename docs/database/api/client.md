@@ -4,7 +4,7 @@ The views talk to the client, and an app can use it for data without a view. It 
 
 ```ts
 import { createDatabaseClient, DatabaseRequestError, useDatabaseClient } from '@adecore/database';
-import type { Connection, DatabaseClient, DatabaseSession, DatabaseTransport, SchemaChange } from '@adecore/database';
+import type { Connection, DatabaseClient, DatabaseSession, DatabaseTransport, RowsChange, SchemaChange } from '@adecore/database';
 ```
 
 ## createDatabaseClient
@@ -25,6 +25,8 @@ The second argument is a `DatabaseClientOptions` with one field, `createId`, whi
 | `sample(path, format, header, options?)` | The first lines of a CSV or TSV file, as `{ columns, rows }` of strings.                          |
 | `notifySchemaChange(change)`             | Tells the listeners that the shape of a database changed.                                         |
 | `onSchemaChange(listener)`               | Calls the listener on every schema change. Returns the function that stops listening.             |
+| `notifyRowsChange(change)`               | Tells the listeners that rows changed outside the views.                                         |
+| `onRowsChange(listener)`                 | Calls the listener on every announced rows change. Returns the function that stops listening.    |
 | `disconnect(connectionId)`               | Closes every session of that connection, on every channel.                                        |
 | `dispose()`                              | Closes every session.                                                                             |
 
@@ -87,9 +89,26 @@ const stop = client.onSchemaChange((change) => {
 });
 ```
 
-A `SchemaChange` is a `connectionId` and a `schema`. An `undefined` schema means reload every schema of the connection.
+A `SchemaChange` is a `connectionId`, a `schema`, and optionally the one `table` that changed and `by`, who changed it. An `undefined` schema means reload every schema of the connection.
 
 The client announces a change itself after an `execute` with a successful `CREATE`, `ALTER`, `DROP`, `RENAME` or `TRUNCATE` statement. Code that changes the shape another way calls `client.notifySchemaChange({ connectionId, schema })`. The client logs a listener that throws and still calls the others. [`DatabaseExplorer`](/database/views/explorer), [`StructureView`](/database/views/structure-view), [`TableView`](/database/views/table-view) and [`TableDesigner`](/database/views/table-designer) listen.
+
+## Changes from outside the views
+
+The client does not see what another program or an agent does in the same database. When the app knows, it says so:
+
+```ts
+client.notifyRowsChange({
+    connectionId: connection.id,
+    schema: 'shop',
+    table: 'orders',
+    by: { name: 'Order totals', open: () => openConversation(id) }
+});
+```
+
+A `RowsChange` is for rows that were added, changed or removed, and `notifySchemaChange` for a changed shape. Both take `by`, a `ChangeAuthor`: a `name` to show, and an `open()` that makes the name a button. Leave out what you do not know. Without a `table`, every open table of the schema reports the change, and without a `schema`, every open table of the connection.
+
+An open [`TableView`](/database/views/table-view#a-table-that-changes-meanwhile) never throws away edits for it. `onRowsChange(listener)` hears the same changes and returns the function that stops it.
 
 ## Abort and cancel
 

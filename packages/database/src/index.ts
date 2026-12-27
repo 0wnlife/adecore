@@ -3,6 +3,7 @@
 export {
     createDatabaseClient,
     DatabaseRequestError,
+    type ChangeAuthor,
     type Connection,
     type DatabaseClient,
     type DatabaseClientOptions,
@@ -15,6 +16,7 @@ export {
     type ImportRequest,
     type PageQuery,
     type RequestOptions,
+    type RowsChange,
     type RowsQuery,
     type SchemaChange,
     type TableRef

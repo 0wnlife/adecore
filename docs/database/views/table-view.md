@@ -67,7 +67,18 @@ After a submit the page reloads. If an update or delete matches zero or several 
 
 A refresh, page change, new filter or import asks first whether to discard pending changes. `onDirtyChange` tells the app whether any exist, so it can ask before closing the view. It gets `false` when the view starts over or unmounts with pending changes. The grid takes no edits while a submit runs or a page loads, and a cell still being edited then is dropped.
 
-A [schema change](/database/api/client#schema-changes) for the table's schema reloads the structure and page. With pending changes it shows a banner with Reload instead.
+### A table that changes meanwhile
+
+The app tells the client about [changes from outside](/database/api/client#changes-from-outside-the-views). What the view does depends on the change and on pending edits:
+
+| Change | Without edits | With edits |
+| --- | --- | --- |
+| Shape | Reloads the structure and page at once. The status bar says who changed it and when. | A banner names who changed it and counts the edits, with Reload. |
+| Rows | A banner names who changed them, with Reload. Later changes count up in the same banner. | The same banner as for a changed shape. |
+
+Reload asks before it drops edits. A change of another table is ignored.
+
+Submit works on while the banner is up. It first reads the edited cells again. If one holds another value than the page showed, nothing is saved, and a banner shows that value with Use theirs and Keep mine, one row at a time. After the last choice the view submits what is left. A cell the page only had a preview of is not compared, and neither is a row marked for deletion. Without an announced change, Submit writes the edited cells without this check.
 
 The view finds rows by the row key: the primary key, else the first unique index over non-null columns. Generated columns are read only.
 

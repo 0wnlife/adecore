@@ -278,6 +278,18 @@ export default {
         retry: 'Try again',
         dismiss: 'Dismiss',
         changed: 'The table changed. Reload to see it.',
+        outside: {
+            table: '{{name}} changed this table.',
+            database: '{{name}} changed this database.',
+            rows: '{{name}} changed rows here.',
+            rowsRepeated: '{{name}} changed rows here {{times}} times since {{time}}.',
+            edits_one: 'Your edit is still here.',
+            edits_other: 'Your {{formatted}} edits are still here.',
+            updated: 'Updated by {{name}}, {{time}}',
+            conflict: 'Nothing was saved. Row {{row}} changed in the meantime: {{values}}.',
+            useTheirs: 'Use theirs',
+            keepMine: 'Keep mine'
+        },
         reload: 'Reload',
         conflict: 'Change {{number}} ({{row}}) did not match exactly one row. Nothing was saved. Refresh and try again.',
         queryTime: 'Query time',
@@ -290,9 +302,12 @@ export default {
         previousPage: 'Previous page',
         nextPage: 'Next page',
         discard: {
-            title: 'Discard changes?',
+            title_one: 'Discard your edit?',
+            title_other: 'Discard your {{formatted}} edits?',
             description: 'Unsubmitted changes are lost.',
-            confirm: 'Discard changes'
+            confirm: 'Discard changes',
+            reloadDescription: 'Reloading shows the table as it is now. Your edits are not saved.',
+            reloadConfirm: 'Discard and reload'
         },
         cloneRows: 'Duplicate selected rows',
         revertRows: 'Revert selected rows',

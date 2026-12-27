@@ -43,6 +43,8 @@ export function stubClient(overrides: Partial<DatabaseClient> = {}): DatabaseCli
         sample: refuse,
         notifySchemaChange: () => {},
         onSchemaChange: () => () => {},
+        notifyRowsChange: () => {},
+        onRowsChange: () => () => {},
         session: () => {
             throw new Error('stub');
         },

@@ -103,10 +103,10 @@ describe('the views of a table in a DOM, when the schema changes', () => {
             expect(recorded.of('rows')).toHaveLength(rowsBefore);
 
             await click(byText('button', 'Reload'));
-            expect(find('[role=dialog]').textContent).toContain('Discard changes?');
+            expect(find('[role=dialog]').textContent).toContain('Discard your edit?');
             expect(recorded.of('rows')).toHaveLength(rowsBefore);
 
-            await click(byText('[role=dialog] button', 'Discard changes'));
+            await click(byText('[role=dialog] button', 'Discard and reload'));
             await waitFor(() => expect(recorded.of('rows').length).toBeGreaterThan(rowsBefore));
             expect(document.body.textContent).not.toContain('The table changed');
         });
@@ -325,7 +325,7 @@ describe('the pending changes and the selection of a TableView', () => {
         await edit('person 1', 'Ada');
         await count.release();
 
-        expect(find('[role=dialog]').textContent).toContain('Discard changes?');
+        expect(find('[role=dialog]').textContent).toContain('Discard your edit?');
         expect(recorded.of('rows').map((request) => request.params.offset)).toEqual([0]);
 
         await click(byText('[role=dialog] button', 'Discard changes'));

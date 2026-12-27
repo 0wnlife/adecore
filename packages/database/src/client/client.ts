@@ -6,8 +6,38 @@ import {
     type DatabaseSession,
     type DatabaseTransport,
     type RequestOptions,
+    type RowsChange,
     type SchemaChange
 } from './types.ts';
+
+interface Announcer<T> {
+    notify(change: T): void;
+    listen(listener: (change: T) => void): () => void;
+}
+
+function createAnnouncer<T>(failed: string): Announcer<T> {
+    const listeners = new Set<(change: T) => void>();
+
+    return {
+        notify(change) {
+            for (const listener of [...listeners]) {
+                try {
+                    listener(change);
+                } catch (error) {
+                    // One failing listener must neither hide the result of the statement nor keep the others from hearing it.
+                    console.error(failed, error);
+                }
+            }
+        },
+        listen(listener) {
+            listeners.add(listener);
+
+            return () => {
+                listeners.delete(listener);
+            };
+        }
+    };
+}
 
 export interface DatabaseClientOptions {
     /* Makes the id of a request. `crypto.randomUUID()` when left out. */
@@ -96,7 +126,8 @@ export function createDatabaseClient(transport: DatabaseTransport, options: Data
     const live = new Map<string, Map<string, ReturnType<typeof createSession>>>();
     // Every session that opened on the helper and has not closed, also one a newer session replaced on its channel.
     const held = new Set<ReturnType<typeof createSession>>();
-    const schemaListeners = new Set<(change: SchemaChange) => void>();
+    const schemaChanges = createAnnouncer<SchemaChange>('A schema change listener failed.');
+    const rowsChanges = createAnnouncer<RowsChange>('A rows change listener failed.');
 
     const channelsOf = (connectionId: string): Map<string, ReturnType<typeof createSession>> => {
         let channels = live.get(connectionId);
@@ -107,17 +138,6 @@ export function createDatabaseClient(transport: DatabaseTransport, options: Data
         }
 
         return channels;
-    };
-
-    const notifySchemaChange = (change: SchemaChange): void => {
-        for (const listener of [...schemaListeners]) {
-            try {
-                listener(change);
-            } catch (error) {
-                // One failing listener must neither hide the result of the statement nor keep the others from hearing it.
-                console.error('A schema change listener failed.', error);
-            }
-        }
     };
 
     const send = async <M extends DatabaseMethod>(
@@ -377,7 +397,7 @@ export function createDatabaseClient(transport: DatabaseTransport, options: Data
                 const result = await request('execute', paramsOf, executeOptions, false, true);
 
                 if (result.results.some((item) => item.kind !== 'error' && changesSchema(item.sql))) {
-                    notifySchemaChange({ connectionId: connection.id, ...(rest.schema === undefined ? {} : { schema: rest.schema }) });
+                    schemaChanges.notify({ connectionId: connection.id, ...(rest.schema === undefined ? {} : { schema: rest.schema }) });
                 }
 
                 return result;
@@ -421,14 +441,10 @@ export function createDatabaseClient(transport: DatabaseTransport, options: Data
         sample(path, format, header, requestOptions) {
             return send('sample', { path, format, header }, { signal: requestOptions?.signal });
         },
-        notifySchemaChange,
-        onSchemaChange(listener) {
-            schemaListeners.add(listener);
-
-            return () => {
-                schemaListeners.delete(listener);
-            };
-        },
+        notifySchemaChange: schemaChanges.notify,
+        onSchemaChange: schemaChanges.listen,
+        notifyRowsChange: rowsChanges.notify,
+        onRowsChange: rowsChanges.listen,
         session(connection, channel = '') {
             const existing = live.get(connection.id)?.get(channel);
 
