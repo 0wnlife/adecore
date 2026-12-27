@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, jest, setSystemTime, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, jest, setSystemTime, spyOn, test } from 'bun:test';
 import type {
     ChatQuestionItem,
     ChatQueuedMessage,
@@ -2035,6 +2035,29 @@ describe('the queue', () => {
 
             await composer.press('Escape');
             expect(composer.text()).toBe('From elsewhere');
+        });
+
+        test.each([
+            ['Escape', []],
+            ['Enter', ['First']]
+        ])('text offered from outside joins the draft under the message that is open, and is there after %s', async (key, saved) => {
+            const { composer, edits } = await mountEditing();
+            await composer.type('Typed');
+            await composer.click(composer.byLabel('Edit')!);
+            await settle();
+            const focus = spyOn(composer.view(), 'focus');
+            await act(async () => offerDraft(CHAT, 'Offered'));
+
+            expect(composer.text()).toBe('First');
+            expect(readDraft(CHAT).text).toBe('Typed\n\nOffered');
+            expect(notices(composer)).toEqual(['Added to your draft, not to this queued message.']);
+            expect(focus).not.toHaveBeenCalled();
+
+            await composer.press(key);
+            await settle();
+            expect(composer.text()).toBe('Typed\n\nOffered');
+            expect(readDraft(CHAT).text).toBe('Typed\n\nOffered');
+            expect(edits.map(([, , edit]) => (edit as { text: string }).text)).toEqual(saved);
         });
 
         test('a message that went out meanwhile keeps the new text in the draft', async () => {

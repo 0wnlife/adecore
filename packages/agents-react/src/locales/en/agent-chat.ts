@@ -465,6 +465,7 @@ export default {
             maybeSent: 'The answer never came, so this message may have been sent. Check the conversation before you put it back.',
             maybeQueued: 'The answer never came, so this message may still be in the queue. Check the queue before you put it back.',
             queuedNotSavable: 'A queued message cannot be saved right now. Your change stays here.',
+            offeredUnderEdit: 'Added to your draft, not to this queued message.',
             heldWaits: 'This message waits here until you put it back.',
             heldDoesNotFit: 'This message waits here: its files do not fit beside the ones in the box.',
             heldWhileEditing: 'A message waits here until you are done with the queued one.',
