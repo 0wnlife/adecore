@@ -93,7 +93,6 @@
         "hast-util-to-jsx-runtime": "^2.3.7",
         "heic-to": "1.6.7",
         "lucide-react": "^1.94.0",
-        "maplibre-gl": "^6.16.0",
         "pele": "1.13.0",
         "react-markdown": "^10.1.0",
         "remark-breaks": "^4.0.0",

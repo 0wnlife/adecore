@@ -510,21 +510,6 @@ export const ChatUiDiffReadingSchema = z.object({
 });
 export type ChatUiDiffReading = z.infer<typeof ChatUiDiffReadingSchema>;
 
-// `state` is a frozen set, like a link's: native clients validate these payloads whole.
-export const ChatUiPlaceReadingSchema = z.object({
-    state: z.enum(['found', 'missing']),
-    // The address as it was looked up (trimmed), which a reader compares with the address a node has now: a node id alone moves with a reordered Each.
-    address: z.string(),
-    lat: z.number().min(-90).max(90).optional(),
-    lon: z.number().min(-180).max(180).optional(),
-    // What the host called the point it found, such as the street and town.
-    label: z.string().optional(),
-    // A code that names the reason across versions; open, so a new one fails nobody.
-    code: z.string().optional(),
-    reason: z.string().optional()
-});
-export type ChatUiPlaceReading = z.infer<typeof ChatUiPlaceReadingSchema>;
-
 // The writer's captured access stays on the daemon; a record from before that still parses and drops it.
 export const ChatUiQueryStateSchema = z.object({
     authorChatId: z.string(),
@@ -534,9 +519,7 @@ export const ChatUiQueryStateSchema = z.object({
             revision: z.string(),
             readings: z.record(z.string(), ChatUiQueryReadingSchema),
             fallback: z.string(),
-            links: z.record(z.string(), ChatUiLinkReadingSchema).optional(),
-            // The points looked up for the places of a block that named an address, by node id.
-            places: z.record(z.string(), ChatUiPlaceReadingSchema).optional()
+            links: z.record(z.string(), ChatUiLinkReadingSchema).optional()
         })
     )
 });

@@ -182,7 +182,7 @@ function offeredValues(children: readonly UiNode[]): UiValue[] {
             return offeredValues(child.children);
         }
 
-        return (child.type === 'Option' || child.type === 'Place') && !child.error && Object.hasOwn(child.props, 'value') ? [child.props.value] : [];
+        return child.type === 'Option' && !child.error && Object.hasOwn(child.props, 'value') ? [child.props.value] : [];
     });
 }
 

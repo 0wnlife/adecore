@@ -875,26 +875,6 @@ export default {
             label_one: '{{count}} afbeelding',
             label_other: '{{count}} afbeeldingen'
         },
-        map: {
-            label_one: 'Kaart met {{count}} plek',
-            label_other: 'Kaart met {{count}} plekken',
-            omitted_one: '{{count}} plek meer niet getoond',
-            omitted_other: '{{count}} plekken meer niet getoond',
-            show: 'Kaart tonen',
-            waiting: 'Wacht om de kaart te tekenen. Er staan maar een paar kaarten tegelijk.',
-            contextLost: 'Kon de kaart niet tonen. De plekken blijven in de lijst.',
-            lookingUp: 'Wordt opgezocht',
-            notFound: 'Niet op de kaart',
-            zoomIn: 'Inzoomen',
-            zoomOut: 'Uitzoomen',
-            showAll: 'Alle plekken tonen',
-            scrollHint: 'Houd ⌘ of Ctrl ingedrukt en scrol om te zoomen',
-            touchHint: 'Gebruik twee vingers om de kaart te bewegen',
-            offline: 'Geen kaarttegels offline. De plekken blijven in de lijst.',
-            disabled: 'Kaarttegels staan uit.',
-            signedOut: 'Log in om kaarttegels te tonen.',
-            unavailable: 'Kaarttegels niet beschikbaar.'
-        },
         compare: {
             label: 'Vergelijk {{before}} en {{after}}',
             before: 'Voor',

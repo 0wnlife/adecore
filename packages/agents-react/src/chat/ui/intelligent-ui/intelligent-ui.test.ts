@@ -76,7 +76,7 @@ describe('the registry of intelligent UI renderers', () => {
             .map(([name]) => name)
             .sort();
 
-        expect(empty).toEqual(['Column', 'Each', 'Option', 'Part', 'Place', 'Show']);
+        expect(empty).toEqual(['Column', 'Each', 'Option', 'Part', 'Show']);
     });
 });
 

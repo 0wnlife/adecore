@@ -170,10 +170,6 @@ export function useHostReplyAuthor(...args: Parameters<ChatHost['useReplyAuthor'
     return useChatHost().useReplyAuthor(...args);
 }
 
-export function useHostMapSource(maps: NonNullable<ChatHost['maps']>, scopeId: string): ReturnType<NonNullable<ChatHost['maps']>['useSource']> {
-    return maps.useSource(scopeId);
-}
-
 export function useCommandNames(
     look: Required<Pick<CommandLook, 'useNames'>>,
     scopeId: string,

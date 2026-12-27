@@ -875,26 +875,6 @@ export default {
             label_one: '{{count}} image',
             label_other: '{{count}} images'
         },
-        map: {
-            label_one: 'Map of {{count}} place',
-            label_other: 'Map of {{count}} places',
-            omitted_one: '{{count}} more place not shown',
-            omitted_other: '{{count}} more places not shown',
-            show: 'Show map',
-            waiting: 'Waiting to draw the map. Only a few maps show at once.',
-            contextLost: 'Could not show the map. The places stay listed.',
-            lookingUp: 'Looking up',
-            notFound: 'Not on the map',
-            zoomIn: 'Zoom in',
-            zoomOut: 'Zoom out',
-            showAll: 'Show all places',
-            scrollHint: 'Hold ⌘ or Ctrl and scroll to zoom',
-            touchHint: 'Use two fingers to move the map',
-            offline: 'No map tiles offline. The places stay listed.',
-            disabled: 'Map tiles are off.',
-            signedOut: 'Sign in to show map tiles.',
-            unavailable: 'Map tiles unavailable.'
-        },
         compare: {
             label: 'Compare {{before}} and {{after}}',
             before: 'Before',

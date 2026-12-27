@@ -55,7 +55,6 @@ exports[`the public API . exports these names 1`] = `
   "type ToolLook",
   "type ToolLookCall",
   "type ToolLookMatch",
-  "type UiMapSource",
   "type UiModelViewProps",
   "type UnknownItemWords",
   "type VisualHost",

@@ -5,38 +5,12 @@ export function uiPlainText(value: unknown): string {
 interface FallbackChild {
     readonly type: string;
     readonly props: Readonly<Record<string, unknown>>;
-    readonly children: readonly FallbackChild[];
     readonly fallback: string;
     readonly error?: string;
 }
 
-/*
- * The children of a Map: each Place that drew is numbered, also inside a Show or an Each, in order, and anything else is as it is.
- * A Show or an Each that failed while it was evaluated has no children, so its own text stands for them.
- */
-function numberedPlaces(children: readonly FallbackChild[]): string {
-    let number = 0;
-
-    const visit = (nodes: readonly FallbackChild[]): string =>
-        nodes
-            .map((child) =>
-                child.type === 'Place' && !child.error
-                    ? `${++number}. ${child.fallback}`
-                    : (child.type === 'Show' || child.type === 'Each') && (!child.error || child.children.length > 0)
-                      ? visit(child.children)
-                      : child.fallback
-            )
-            .join('');
-
-    return visit(children);
-}
-
 /* The fallbacks of a node's children as one text, the way its kind joins them. */
 export function uiChildrenFallback(type: string, props: Readonly<Record<string, unknown>>, children: readonly FallbackChild[]): string {
-    if (type === 'Map') {
-        return numberedPlaces(children);
-    }
-
     // A reader of the fallback has no control to look at, so the option a dropdown or a segmented control starts on says it is chosen.
     const chosen = type === 'Select' || type === 'Segmented' || type === 'Radio' ? props.value : undefined;
 
@@ -160,17 +134,6 @@ export function uiNodeFallback(type: string, props: Readonly<Record<string, unkn
             return `${given(props.title) ? `${uiPlainText(props.title)}\n` : ''}${uiPlainText(props.data ?? [])}${given(props.unit) ? ` (${uiPlainText(props.unit)})` : ''}\n`;
         case 'Compare':
             return `[Compare: ${uiPlainText(props.beforeLabel || 'Before')} ${uiPlainText(props.before)}, ${uiPlainText(props.afterLabel || 'After')} ${uiPlainText(props.after)}]${children.trim() ? ` ${children.trim()}` : ''}\n`;
-        case 'Place': {
-            const point = given(props.lat) && given(props.lon) ? ` (${uiPlainText(props.lat)}, ${uiPlainText(props.lon)})` : '';
-            const address = given(props.address) ? `, ${uiPlainText(props.address)}` : '';
-            const detail = given(props.detail) ? `: ${uiPlainText(props.detail)}` : '';
-
-            // One line per place, so the numbering of its map counts places and not the lines of a name.
-            return `${children.trim()}${point}${address}${detail}`.replace(/\s+/g, ' ').trim() + '\n';
-        }
-        case 'Map':
-            // `uiChildrenFallback` numbered the places, since only it sees which of them drew.
-            return children;
         case 'Image':
             return `[Image: ${uiPlainText(props.alt ?? props.attachment ?? props.generated ?? 'unavailable')}]${children}\n`;
         case 'Model':

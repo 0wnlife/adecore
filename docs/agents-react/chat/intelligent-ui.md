@@ -24,31 +24,6 @@ A renderer never sends a message, reads a path or opens an address itself. Every
 | `openUrl(scopeId, url)` | A source cannot be opened. |
 | `subscribe(scopeId, chatId, changed)` | Visible blocks only refresh on their own interval. |
 
-## Maps
-
-A `Map` reads its tiles from `ChatHost.maps.useSource(scopeId)`, which returns a `UiMapSource`. The host owns the tile service, its key and its access checks.
-
-| Source | Fields |
-| --- | --- |
-| `{ state: 'tiles' }` | `styleUrl(theme)` returns the style document for `light` or `dark`. `transformRequest(url)` may add a ticket to a request's address or `headers`; return any other origin's `url` untouched, so the ticket stays with your service. `labelField(language)` names the feature property with labels in that language. `attribution` is drawn under the map. |
-| `{ state: 'off' }` | `reason` is `disabled`, `signed-out` or `unavailable`, shown under the map. |
-
-Without `maps`, or when tiles fail or the page is offline, a map draws a built-in world outline and says why. The block always draws the list of places, for screen readers too.
-
-MapLibre GL JS (`maplibre-gl` 6, BSD-3-Clause) draws the map in a lazy chunk of about 300 kB gzipped plus a worker. Each map holds a WebGL context, so at most `MAX_LIVE_MAPS` draw at once; another waits behind a Show map button.
-
-Set `ChatHost.maps.workerUrl`, since the Vite dev server's pre-bundle breaks the package's own worker address. Write it in your app, with `maplibre-gl` as a dependency:
-
-```ts
-const workerUrl = new URL('maplibre-gl/dist/maplibre-gl-worker.mjs', import.meta.url).href;
-```
-
-A checkout linked through the `source` condition needs no `workerUrl`. A Content Security Policy needs `worker-src` for the page's origin (`blob:` for a worker from another origin), `img-src` and `connect-src` for the tile service, and `data:` images. It needs no `'unsafe-eval'`.
-
-Markers are numbered like the list, and clicking one picks its place. The map ignores the wheel and one finger until a person holds Ctrl or Command or uses two fingers. The tokens `--map-land` and `--map-water` paint the outline, `--map-marker` and `--map-marker-text` the numbers; see [Places](/intelligent-ui/components/places).
-
-A visible block refreshes its live data on an interval and shortly after an input changes. Choices stay closed until the reading matches the inputs on screen. [Live queries](/intelligent-ui/host/queries) and [links](/intelligent-ui/host/links) cover the backend side.
-
 ## Models
 
 A `Model` draws through `ChatHost.ModelView`, a component that gets `UiModelViewProps`. The host picks the 3D viewer and reads the file.

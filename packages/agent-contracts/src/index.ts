@@ -92,8 +92,6 @@ export {
     type ChatUiLinkReading,
     ChatUiDiffReadingSchema,
     type ChatUiDiffReading,
-    ChatUiPlaceReadingSchema,
-    type ChatUiPlaceReading,
     ChatUiQueryStateSchema,
     type ChatUiQueryState,
     ChatAssistantItemSchema,

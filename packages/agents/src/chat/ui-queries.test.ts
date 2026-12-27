@@ -446,13 +446,13 @@ test('a choice from options a query read is refreshed and sent against the readi
 
 test('a block that cannot be kept at all stays in the record with nothing in it, so a reader stops waiting', async () => {
     const r = rig();
-    const block = { ...compileUiBlock('<Map><Place lat={52} lon={5}>Known</Place></Map>', { id: 'places', final: true }), revision: 'rev' };
+    const block = { ...compileUiBlock('<Tag>Known</Tag>', { id: 'known', final: true }), revision: 'rev' };
     const crowded = { revision: 'x', readings: {}, fallback: 'y'.repeat(140_000) };
     const item: ChatAssistantItem = { ...r.item, ui: [block], uiQueries: { authorChatId: 'chat', blocks: { crowded } } };
     r.session.thread.upsert(item);
     r.queries.observe(r.session, item, true);
     await r.frozen;
 
-    const { places } = (r.session.thread.get('reply') as ChatAssistantItem).uiQueries!.blocks;
-    expect(places).toEqual({ revision: 'rev', readings: {}, fallback: '' });
+    const { known } = (r.session.thread.get('reply') as ChatAssistantItem).uiQueries!.blocks;
+    expect(known).toEqual({ revision: 'rev', readings: {}, fallback: '' });
 });

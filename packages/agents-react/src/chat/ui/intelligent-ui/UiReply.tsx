@@ -412,25 +412,6 @@ function UiNodeBody({
     );
 }
 
-/*
- * The points the machine froze beside a block, as a renderer asks for them. Until the block is frozen
- * nothing is looked up yet, unless the machine keeps no readings for this reply at all; once it is, a place
- * with no reading for its current address is one the machine did not look up.
- */
-function placeReader(frozen: ChatUiQueryState['blocks'][string] | undefined, revision: string | undefined, unrecorded: boolean): UiRenderContext['place'] {
-    if (frozen === undefined || frozen.revision !== revision) {
-        return () => (unrecorded ? null : undefined);
-    }
-
-    return (nodeId, address) => {
-        const reading = Object.hasOwn(frozen.places ?? {}, nodeId) ? frozen.places![nodeId] : undefined;
-
-        return reading?.address === address.trim() && reading.state === 'found' && reading.lat !== undefined && reading.lon !== undefined
-            ? { lat: reading.lat, lon: reading.lon, label: reading.label }
-            : null;
-    };
-}
-
 /* What names a block and whether it still streams; the rest of its render context the block works out itself. */
 type UiBlockIdentity = Pick<UiRenderContext, 'scopeId' | 'chatId' | 'itemId' | 'blockId' | 'phase'>;
 
@@ -438,15 +419,12 @@ function UiBlockBody({
     block,
     context,
     answered,
-    frozen,
-    unrecorded
+    frozen
 }: {
     block: UiBlock;
     context: UiBlockIdentity;
     answered?: ChatUiAnswer;
     frozen?: ChatUiQueryState['blocks'][string];
-    /* Set for a finished reply the machine keeps no readings for, which nothing will ever look up. */
-    unrecorded: boolean;
 }): ReactNode {
     // The block's state changes in place and only its revision says so; compiled, the evaluation of the first revision would stay.
     'use no memo';
@@ -511,13 +489,11 @@ function UiBlockBody({
     const diff = useUiDiffs(block, state, context, queries.reads, evaluation.nodes);
     const { liveValue, liveNode } = useUiLiveValues(block, evaluation.nodes, queries.currentReadings);
     const sendChoice = host.intelligentUi?.sendChoice;
-    const place = useMemo(() => placeReader(frozen, block.revision, unrecorded), [frozen, block.revision, unrecorded]);
 
     const rendering: UiRenderContext = {
         ...context,
         ...links,
         diff,
-        place,
         answer,
         failedChoiceId,
         live: queries.live,
@@ -619,7 +595,6 @@ export function UiReply({
                         <UiBlockBody
                             block={part.block}
                             frozen={queries?.blocks[part.block.id]}
-                            unrecorded={context.phase === 'final' && queries === undefined}
                             answered={answers?.[part.block.id]}
                             context={{ scopeId: context.scopeId, chatId: context.chatId, itemId: context.itemId, phase: context.phase, blockId: part.block.id }}
                         />

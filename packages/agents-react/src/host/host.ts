@@ -448,30 +448,6 @@ export interface ToolLook {
 }
 
 /*
- * Where the tiles of a Map come from. The host owns the service and whatever admits a request to it, so
- * a chat never knows an address, a key or a vendor: it asks for the style of the theme and lets the host
- * rewrite every address the map requests. `off` says why there are no tiles, and the map then draws its
- * built-in outline beside the list of places.
- */
-export type UiMapSource =
-    | {
-          state: 'tiles';
-          /* The style document of one theme. */
-          styleUrl(theme: 'light' | 'dark'): string;
-          /*
-           * Called for every address the map requests, such as to add a ticket or a header to those of the host's
-           * service. Rewrite only the addresses of your own origin and hand every other back as it came: the style
-           * and the tiles name other hosts too, and a ticket must not travel to them.
-           */
-          transformRequest?(url: string): { url: string; headers?: Record<string, string> };
-          /* The feature property that holds a label in `language` (such as `nl`); without it a label stays as the style writes it. */
-          labelField?(language: string): string;
-          /* The credit the tiles ask for, drawn under the map. */
-          attribution?: string;
-      }
-    | { state: 'off'; reason: 'disabled' | 'signed-out' | 'unavailable' };
-
-/*
  * What the host's view of a Model block gets. It is drawn only once the attachment has a URL, inside a frame
  * of fixed height that the block sizes and captions itself, so the view fills its parent and draws no caption.
  */
@@ -572,15 +548,6 @@ export interface ChatHost {
         openUrl?(scopeId: string, url: string): void;
         query?(scopeId: string, payload: ChatUiQueryPayload): Promise<ChatUiQueryReading>;
         sendChoice(scopeId: string, payload: ChatUiChoicePayload): Promise<'sent' | 'queued'>;
-    };
-    /* The map tiles of a Map block; left out, a map draws its outline and its list of places only. */
-    maps?: {
-        useSource(scopeId: string): UiMapSource;
-        /*
-         * The address of MapLibre's worker file (`maplibre-gl/dist/maplibre-gl-worker.mjs`) as the app's bundler serves it,
-         * for a bundler that moves this package and breaks the address the map would otherwise work out.
-         */
-        workerUrl?: string;
     };
     /* The colors an account may wear in the order a picker offers them, the few it shows first, and their names. */
     accents: {

@@ -25,7 +25,6 @@ export {
     type ReplyAuthor,
     type UnknownItemWords,
     type ChatHost,
-    type UiMapSource,
     type UiModelViewProps,
     type CommandLook,
     type CommandLookCall,

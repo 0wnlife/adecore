@@ -6,7 +6,7 @@ import { compileUi, compileUiBlock, uiHasFence, uiMayReferenceHost } from './com
 import { copyUiValue, evaluateUiExpression, parseUiExpression, sameUiValue } from './expression.ts';
 import { UiBlockSchema, UiNodeSchema } from './protocol.ts';
 import { evaluateUiBlock, UiState } from './runtime.ts';
-import { uiCompactCatalog, uiFallbackText, uiGroupDescription, uiGroupReference, uiReferenceText, uiSessionNote } from './text.ts';
+import { uiCompactCatalog, uiFallbackText, uiGroupReference, uiReferenceText, uiSessionNote } from './text.ts';
 
 function expression(source: string, variables = {}): unknown {
     return evaluateUiExpression(parseUiExpression(source), variables);
@@ -208,7 +208,6 @@ describe('streaming compiler', () => {
         expect(uiMayReferenceHost('<Diff path="a.ts"/>')).toBe(true);
         expect(uiMayReferenceHost('<Sources><Source title="Mail" node="mail:1"/></Sources>')).toBe(true);
         expect(uiMayReferenceHost('<Nodes/>')).toBe(false);
-        expect(uiMayReferenceHost('<Map><Place lat={52} lon={5}>Utrecht</Place></Map>')).toBe(false);
     });
 
     test('reads only the fence language the host names', () => {
@@ -380,8 +379,7 @@ describe('local state and evaluation', () => {
     test('an option or a Button value the state can never hold is reported, and picking it changes nothing', () => {
         for (const [source, value, held] of [
             ['$p = null\n<Segmented value={$p}><Option value="a">A</Option><Option value="b">B</Option></Segmented>', 'a', null],
-            ['$p = "1"\n<Select value={$p}><Option value="1">One</Option><Show when={true}><Option value={2}>Two</Option></Show></Select>', 2, '1'],
-            ['$p = null\n<Map value={$p}><Place lat={52} lon={5} value="a">A</Place></Map>', 'a', null]
+            ['$p = "1"\n<Select value={$p}><Option value="1">One</Option><Show when={true}><Option value={2}>Two</Option></Show></Select>', 2, '1']
         ] as const) {
             const compiled = block(source);
             expect(compiled.diagnostics.map((item) => [item.code, item.severity])).toEqual([['unsettable_value', 'warning']]);
@@ -486,7 +484,6 @@ describe('open wire and agent text', () => {
         const names = uiSessionNote({ catalog: 'names' });
         expect(names).toContain('(text: words between the tags)');
         expect(names).toContain('Event at (text: title)');
-        expect(names).toContain('Place lat={number} lon={number} (text: name)');
         expect(names).toContain('Stat label value={number}');
         expect(names).toContain('Switch value={boolean} (text: label)');
         expect(names).toContain('TextField value (text: label)');
@@ -513,40 +510,6 @@ describe('open wire and agent text', () => {
         );
         expect(data).not.toContain('Summary:');
         expect(uiReferenceText()).toContain(data);
-    });
-
-    test('tells an agent to give coordinates unless the host looks addresses up', () => {
-        const coordinates = uiGroupDescription('places');
-        expect(coordinates.rules).toBe('Give lat and lon in decimal degrees for every Place. Never a tile or map URL. The host chooses the map.');
-        expect(coordinates.components.find((component) => component.name === 'Place')).toEqual({
-            name: 'Place',
-            description: 'One place by lat and lon. Children are the name.',
-            props: ['lat?: number', 'lon?: number', 'detail?', 'value?: scalar']
-        });
-
-        const addresses = uiGroupDescription('places', 'addresses');
-        expect(addresses.rules).toBe(
-            'Give lat and lon in decimal degrees, or an address the host looks up. Never a tile or map URL. The host chooses the map.'
-        );
-        expect(addresses.components.find((component) => component.name === 'Place')?.props).toEqual([
-            'lat?: number',
-            'lon?: number',
-            'address?',
-            'detail?',
-            'value?: scalar'
-        ]);
-        expect(uiGroupReference('places', 'addresses')).toContain('Place: One place by lat and lon, or by an address the host looks up');
-        expect(uiSessionNote({ catalog: 'names', places: 'addresses' })).toContain('Place lat={number} lon={number}|address (text: name)');
-        expect(uiSessionNote({ places: 'addresses' })).toContain('Place: lat?:number,lon?:number,address?,detail?,value?:scalar');
-        expect(uiCatalogText('addresses')).toContain(
-            'Place(lat?: number, lon?: number, address?, detail?, value?: scalar): One place by lat and lon, or by an address'
-        );
-
-        for (const text of [uiSessionNote(), uiSessionNote({ catalog: 'names' }), uiReferenceText(), uiCatalogText()]) {
-            expect(text).not.toContain('address');
-        }
-
-        expect(uiReferenceText({ places: 'addresses' })).toContain(addresses.rules);
     });
 
     test('compiles and evaluates every example the catalog carries', () => {

@@ -25,9 +25,6 @@
     --chart-context-system: var(--text-faint);
     /* The current hit of a find, which has to stand out from the accent of a bookmark next to it. */
     --chat-find: #facc15;
-    /* The two grounds of the map a page draws without tiles. */
-    --map-land: #f2f1ed;
-    --map-water: #d3dde5;
     /* The parts of an intelligent UI block, from the tokens an app's palette sets: a tile on the thread's
        ground, a card inset in a tile, and the hatch of its band. The tile mixes the ink in so lightly that
        muted text keeps 4.5 to 1 on it; the design's #f0f0f3 did not. */
@@ -52,8 +49,6 @@
     --chart-context-conversation: #6dd08b;
     --chart-context-system: var(--text-faint);
     --chat-find: #f5c542;
-    --map-land: #2c3135;
-    --map-water: #1a2026;
     --chat-ui-tile: color-mix(in srgb, var(--text) 3%, var(--surface));
     --chat-ui-inset: var(--surface);
     --chat-ui-hatch: var(--separator);
@@ -67,9 +62,6 @@
     --chat-output: var(--term-fg, var(--text));
     --chat-added: var(--term-ansi-green, var(--positive));
     --chat-removed: var(--term-ansi-red, var(--status-error));
-    /* The number of a place on a map and in its list: the ink on the ground, so it reads on either. */
-    --map-marker: var(--text);
-    --map-marker-text: var(--surface);
 }
 
 @theme inline {
@@ -91,10 +83,8 @@
     --color-chat-output: var(--chat-output);
     --color-chat-added: var(--chat-added);
     --color-chat-removed: var(--chat-removed);
-    --color-map-marker: var(--map-marker);
     --color-ui-tile: var(--chat-ui-tile);
     --color-ui-inset: var(--chat-ui-inset);
-    --color-map-marker-text: var(--map-marker-text);
 }
 
 @layer components {

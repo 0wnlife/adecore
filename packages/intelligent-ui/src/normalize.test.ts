@@ -66,7 +66,6 @@ describe('a value written in another type', () => {
     test('reads numbers, booleans, text and lists wherever the schema asks for them', () => {
         expect(first('<Progress value="60" max="100">Upload</Progress>', 'Progress').props).toEqual({ value: 60, max: 100 });
         expect(first('$n = 3\n<Slider value={$n} min="0" max="10">Count</Slider>', 'Slider').props).toEqual({ value: 3, min: 0, max: 10 });
-        expect(first('<Map><Place lat="52.09" lon="5.12">Utrecht</Place></Map>', 'Place').props).toEqual({ lat: 52.09, lon: 5.12 });
         expect(first('$on = false\n<Switch value="True">Notify</Switch>', 'Switch').props).toEqual({ value: true });
         expect(first('<Choices><Choice primary="true">Go</Choice></Choices>', 'Choice').props).toEqual({ primary: true });
         expect(first('<Stats><Stat label="A" value={42} unit={5}/></Stats>', 'Stat').props).toEqual({ label: 'A', value: 42, unit: '5' });
@@ -90,8 +89,6 @@ describe('a value written in another type', () => {
         for (const written of ['1,5', '1e3', '0x1f', '', 'ten']) {
             expect(reading(`$n = 3\n<Slider value={$n} min="${written}" max={10}>Count</Slider>`).errors, written).toEqual(['Slider:invalid_props']);
         }
-
-        expect(reading('<Map><Place lat="52,09" lon="5.12">Utrecht</Place></Map>').errors).toEqual(['Place:invalid_props']);
     });
 
     test('leaves a scalar as written, since "1" and 1 are two values there', () => {
@@ -169,7 +166,6 @@ describe('a quantity', () => {
 
     test('a number that steers something never reads a unit', () => {
         expect(reading('$n = 3\n<Slider value={$n} min="0 px" max={10}>Count</Slider>').errors).toEqual(['Slider:invalid_props']);
-        expect(reading('<Map><Place lat="52.09 N" lon={5.12}>Utrecht</Place></Map>').errors).toEqual(['Place:invalid_props']);
     });
 
     test('a chart gives no series the unit of another one', () => {
@@ -219,7 +215,6 @@ describe('a synonym', () => {
 
     test('a prop under another name reads as the prop, unless the prop is written too', () => {
         expect(first('<Tabs><Tab label="A">x</Tab></Tabs>', 'Tab').props).toEqual({ title: 'A' });
-        expect(first('<Map><Place lat={52.09} lng={5.12}>Utrecht</Place></Map>', 'Place').props).toEqual({ lat: 52.09, lon: 5.12 });
         expect(reading('<Tabs><Tab label="A" title="B">x</Tab></Tabs>').codes).toEqual(['refused_prop']);
         expect(reading('$name = "x"\n<Button onClick={@Reset($name)}>Clear</Button>')).toMatchObject({ codes: ['renamed_prop'], errors: [] });
     });
@@ -317,7 +312,6 @@ describe('a prop nothing can read', () => {
     });
 
     test('a value of the right kind that is out of range stays an error', () => {
-        expect(reading('<Map><Place lat={200} lon={5}>Bad</Place></Map>').errors).toEqual(['Place:invalid_props']);
         expect(reading('$q = ""\n<TextField value={$q} maxLength={1025}>Query</TextField>').errors).toEqual(['TextField:invalid_props']);
     });
 

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { UI_TONES, uiDescription, uiPropList, type UiPlaces } from './prop-list.ts';
+import { UI_TONES, uiPropList } from './prop-list.ts';
 
 export const UI_CATALOG_VERSION = 1;
 export const UiToneSchema = z.enum(UI_TONES);
@@ -22,14 +22,6 @@ export const UI_GROUPS = {
     content: {
         description: 'Include code, attachments and sources.',
         rules: 'Image accepts a chat attachment or generated="latest", never a URL or a local path. Gallery and Compare take chat attachments too. Model takes a chat attachment of a model file, and is shown only when the person asks to see a model, never on your own after writing or changing one. The host says how to attach a file of your own.'
-    },
-    places: {
-        description: 'Show places on a map the host draws.',
-        rules: 'Never a tile or map URL. The host chooses the map.',
-        placing: {
-            coordinates: 'Give lat and lon in decimal degrees for every Place.',
-            addresses: 'Give lat and lon in decimal degrees, or an address the host looks up.'
-        }
     },
     links: { description: 'Refer to a host-owned resource.', rules: 'The host checks every target. No arbitrary navigation or file reads.' },
     inputs: {
@@ -361,41 +353,6 @@ export const UI_CATALOG = {
         text: 'caption',
         example: '<Model attachment="att_1" alt="The housing">The housing with the new clip</Model>'
     },
-    Map: {
-        group: 'places',
-        description: 'One to 50 places on a map the host draws, with a numbered list under it; bind value to let a person pick a place.',
-        schema: z.strictObject({ value: scalar.optional() }),
-        children: ['Place'],
-        binding: 'value',
-        count: { min: 1, max: 50 },
-        example: '<Map><Place lat={52.0907} lon={5.1214} detail="Open until 18:00">The Village Coffee</Place></Map>'
-    },
-    Place: {
-        group: 'places',
-        description: 'One place by lat and lon. Children are the name.',
-        lookup: {
-            prop: 'address',
-            description:
-                'One place by lat and lon, or by an address the host looks up; with both, the point the host finds for the address wins and lat and lon stand when it finds none. Children are the name.',
-            needs: 'lat={number} lon={number}|address'
-        },
-        schema: z
-            .strictObject({
-                lat: number.min(-90).max(90).optional(),
-                lon: number.min(-180).max(180).optional(),
-                address: text.max(512).optional(),
-                detail: text.optional(),
-                value: scalar.optional()
-            })
-            .refine(
-                (props) => (props.lat === undefined) === (props.lon === undefined) && (props.lat !== undefined || props.address !== undefined),
-                'Give lat with lon, or an address.'
-            ),
-        parent: 'Map',
-        needs: 'lat={number} lon={number}',
-        text: 'name',
-        aliases: { lng: 'lon', long: 'lon', longitude: 'lon', latitude: 'lat' }
-    },
     Sources: {
         group: 'content',
         description: 'Numbered sources without preloading.',
@@ -606,8 +563,8 @@ export function isUiComponent(name: string): name is UiComponentName {
     return Object.hasOwn(UI_CATALOG, name);
 }
 
-export function uiCatalogText(places: UiPlaces = 'coordinates'): string {
+export function uiCatalogText(): string {
     return Object.entries(UI_CATALOG)
-        .map(([name, entry]) => `${name}(${uiPropList(entry, places).join(', ')}): ${uiDescription(entry, places)}`)
+        .map(([name, entry]) => `${name}(${uiPropList(entry).join(', ')}): ${entry.description}`)
         .join('\n');
 }

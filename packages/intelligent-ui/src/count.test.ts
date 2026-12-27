@@ -5,7 +5,7 @@ import { evaluateUiBlock } from './runtime.ts';
 describe('the number of children after an Each or a Show drew them', () => {
     const ids = (count: number) => JSON.stringify(Array.from({ length: count }, (_, i) => `a${i}`));
 
-    test('a gallery shows its first 24 images of an Each and says so, a map its first 50 places', () => {
+    test('a gallery shows its first 24 images of an Each and says so', () => {
         const gallery = block(`<Gallery><Each items={${ids(60)}} as="id"><Image attachment={id}/></Each></Gallery>`);
         expect(gallery.diagnostics).toEqual([]);
         const evaluated = evaluateUiBlock(gallery);
@@ -13,9 +13,6 @@ describe('the number of children after an Each or a Show drew them', () => {
         expect(evaluated.nodes[0].children).toHaveLength(24);
         expect(evaluated.nodes[0].children[23].props).toEqual({ attachment: 'a23' });
         expect(evaluated.diagnostics.map((item) => item.code)).toEqual(['too_many_children']);
-        const map = block(`<Map><Each items={${ids(80)}} as="name"><Place address={name}>{name}</Place></Each></Map>`);
-        expect(evaluateUiBlock(map).nodes[0].children).toHaveLength(50);
-        expect(evaluateUiBlock(map).nodes[0].omitted).toBe(30);
         expect(evaluated.nodes[0].omitted).toBe(36);
         expect(evaluateUiBlock(block('<Gallery><Image attachment="a"/></Gallery>')).nodes[0].omitted).toBeUndefined();
     });
