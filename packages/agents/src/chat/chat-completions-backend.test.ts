@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, spyOn, test } from 'bun:test';
+import { afterEach, describe, expect, jest, spyOn, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -383,6 +383,30 @@ describe('a chat on a chat completions API', () => {
         const done = await chat.until(isDone);
         expect(done).toMatchObject({ state: 'aborted' });
         expect(done).not.toHaveProperty('limit');
+    });
+
+    test('a host that never says what a status means costs the turn no more than a request may take', async () => {
+        jest.useFakeTimers();
+
+        try {
+            const asked = Promise.withResolvers<void>();
+
+            const chat = await rig([() => new Response('', { status: 429 })], {
+                httpError: () => {
+                    asked.resolve();
+
+                    return new Promise<Error>(() => undefined);
+                }
+            });
+
+            await chat.backend.start();
+            chat.backend.sendTurn(turn);
+            await asked.promise;
+            jest.runOnlyPendingTimers();
+            expect(await chat.until(isDone)).toMatchObject({ state: 'error', error: 'Api could not finish this turn.' });
+        } finally {
+            jest.useRealTimers();
+        }
     });
 
     test('a failure that names nothing of its own ends the turn with the words for it', async () => {

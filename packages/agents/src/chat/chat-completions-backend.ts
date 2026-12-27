@@ -312,11 +312,13 @@ export class ChatCompletionsBackend implements ChatBackend {
             throw new Error(this.spec.words.disconnected);
         }
 
+        const ended = AbortSignal.any([signal, idle.signal]);
+
         const response = await this.spec.request(`${this.spec.url}/chat/completions`, {
             method: 'POST',
             redirect: 'error',
             headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-            signal: AbortSignal.any([signal, idle.signal]),
+            signal: ended,
             body: JSON.stringify({
                 model,
                 stream: true,
@@ -328,7 +330,7 @@ export class ChatCompletionsBackend implements ChatBackend {
         });
 
         if (!response.ok) {
-            throw await this.refusalOf(response.status, signal);
+            throw await this.refusalOf(response.status, ended);
         }
 
         if (!response.body) {
@@ -368,7 +370,7 @@ export class ChatCompletionsBackend implements ChatBackend {
         return answer;
     }
 
-    /* What the host makes of a status. It may ask the API for more first, which a stop does not wait for. */
+    /* What the host makes of a status. It may ask the API for more first, which neither a stop nor the time a request may take waits for. */
     private async refusalOf(status: number, signal: AbortSignal): Promise<Error> {
         signal.throwIfAborted();
         let stop = (): void => undefined;
