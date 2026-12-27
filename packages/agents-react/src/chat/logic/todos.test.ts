@@ -112,6 +112,13 @@ describe('the to-do list of a turn', () => {
         expect(listOf(rows).todos).toHaveLength(2);
     });
 
+    test('keeps what it said when a write of it failed, and shows that call', () => {
+        const rows = deriveTimelineRows([turn('running'), plan('p1', ['> Parse']), plan('p2', ['x Parse'], 'error')], { ...options, activeTurnId: 't1' });
+
+        expect(listOf(rows).todos).toEqual([{ text: 'Parse', state: 'active' }]);
+        expect(JSON.stringify(rows.filter((row) => row.kind !== 'todos'))).toContain('"p2"');
+    });
+
     test('copies as a list', () => {
         const list = listOf(deriveTimelineRows([turn('aborted'), plan('p1', ['x Parse', '> Test'])], options));
         expect(messageTextOf(list)).toBe('[x] Parse\n[ ] Test');

@@ -4,9 +4,9 @@ import type { TodoItem } from '../../host/timeline-row';
 
 const STATES: Record<string, TodoItem['state']> = { in_progress: 'active', completed: 'done' };
 
-/* The agent's own to-do list as this call wrote it, empty when it cleared the list; null for any other call. */
+/* The agent's own to-do list as this call wrote it, empty when it cleared the list; null for any other call and for a write that failed, which left the list as it was. */
 export function todosOf(tool: ChatToolItem): TodoItem[] | null {
-    if (tool.name !== 'TodoWrite' || !isRecord(tool.input) || !Array.isArray(tool.input.todos)) {
+    if (tool.name !== 'TodoWrite' || tool.state === 'error' || !isRecord(tool.input) || !Array.isArray(tool.input.todos)) {
         return null;
     }
 
