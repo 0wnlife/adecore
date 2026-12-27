@@ -97,6 +97,51 @@ describe('discoverSkills', () => {
         expect(skills.map((skill) => skill.name)).toEqual(['codex-only', 'oklch']);
     });
 
+    test('Antigravity looks in its own roots and never in Claude`s, and its own folder wins a name', async () => {
+        const own = await mkdtemp(join(tmpdir(), 'antigravity-skills-'));
+
+        try {
+            const repo = join(own, 'work', 'app');
+            const nested = join(repo, 'src');
+            await mkdir(nested, { recursive: true });
+            await writeFile(join(repo, '.git'), 'gitdir: elsewhere');
+
+            const roots: Record<string, string> = {
+                cli: join(own, '.gemini', 'antigravity-cli', 'skills'),
+                gemini: join(own, '.gemini', 'skills'),
+                config: join(own, '.gemini', 'config', 'skills'),
+                shared: join(own, '.agents', 'skills'),
+                repo: join(repo, '.agents', 'skills'),
+                legacy: join(nested, '_agent', 'skills'),
+                above: join(own, 'work', '.agents', 'skills'),
+                claude: join(repo, '.claude', 'skills')
+            };
+
+            for (const [name, dir] of Object.entries(roots)) {
+                await writeSkill(dir, name, `---\nname: ${name}\n---\n`);
+                await writeSkill(dir, 'same', `---\nname: same\ndescription: From ${name}.\n---\n`);
+            }
+
+            const skills = await discoverSkills('antigravity', nested, { home: own });
+            expect(skills.map((skill) => skill.name)).toEqual(['cli', 'config', 'gemini', 'legacy', 'repo', 'same', 'shared']);
+            expect(skills.find((skill) => skill.name === 'same')?.description).toBe('From cli.');
+            expect(skills.filter((skill) => skill.source === 'project').map((skill) => skill.name)).toEqual(['legacy', 'repo']);
+
+            // Outside a repository agy reads the working folder alone.
+            const loose = join(own, 'work', 'loose');
+            await mkdir(loose);
+            expect((await discoverSkills('antigravity', loose, { home: own })).map((skill) => skill.name)).toEqual([
+                'cli',
+                'config',
+                'gemini',
+                'same',
+                'shared'
+            ]);
+        } finally {
+            await rm(own, { recursive: true, force: true });
+        }
+    });
+
     test('a folder with nothing in it answers nothing', async () => {
         expect(await discoverSkills('claude', join(home, 'empty'), { home, claudeConfigDir: join(home, 'nowhere') })).toEqual([]);
     });

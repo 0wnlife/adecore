@@ -57,6 +57,9 @@ const DEPENDENCY_FOLDERS = new Set([
     'coverage'
 ]);
 
+// Where Antigravity finds the skills of a project; the last three are names it used before.
+const ANTIGRAVITY_PROJECT_FOLDERS = ['.agents', '.agent', '_agents', '_agent'];
+
 // What a scan reads of a SKILL.md; the front matter sits at its top.
 const HEAD_BYTES = 64 * 1024;
 
@@ -247,6 +250,25 @@ async function pluginSkillRoots(configDir: string): Promise<SkillRoot[]> {
     return roots;
 }
 
+/*
+ * Where agy 1.5 looks. An account that runs apart links these folders of the person's `~/.gemini` into its own, so
+ * they hold for every account.
+ */
+function antigravitySkillRoots(cwd: string, home: string): SkillRoot[] {
+    const gemini = join(home, '.gemini');
+    const above = projectDirs(cwd, home);
+    const inRepository = above.some((dir) => existsSync(join(dir, '.git')));
+    const projects = inRepository ? above : above.slice(0, 1);
+
+    return [
+        { dir: join(gemini, 'antigravity-cli', 'skills'), source: 'user' },
+        { dir: join(gemini, 'skills'), source: 'user' },
+        ...projects.flatMap((dir) => ANTIGRAVITY_PROJECT_FOLDERS.map((folder): SkillRoot => ({ dir: join(dir, folder, 'skills'), source: 'project' }))),
+        { dir: join(gemini, 'config', 'skills'), source: 'user' },
+        { dir: join(home, '.agents', 'skills'), source: 'user' }
+    ];
+}
+
 /* Where a provider's CLI looks for skills, in the order a name clash is decided. */
 async function skillRootsFor(kind: AgentKind, cwd: string, options: SkillRootOptions = {}): Promise<SkillRoot[]> {
     const home = options.home ?? homedir();
@@ -257,6 +279,10 @@ async function skillRootsFor(kind: AgentKind, cwd: string, options: SkillRootOpt
             { dir: join(home, '.codex', 'skills'), source: 'user', depth: CODEX_SKILL_DEPTH },
             ...projectDirs(cwd, home).map((dir): SkillRoot => ({ dir: join(dir, '.agents', 'skills'), source: 'project', depth: CODEX_SKILL_DEPTH }))
         ];
+    }
+
+    if (kind === 'antigravity') {
+        return antigravitySkillRoots(cwd, home);
     }
 
     const configDir = options.claudeConfigDir ?? join(home, '.claude');

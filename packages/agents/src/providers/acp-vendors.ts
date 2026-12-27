@@ -391,7 +391,7 @@ const ANTIGRAVITY_HOME: ProviderHome = { env: 'GEMINI_HOME', fallback: '.gemini'
 const NO_SSH_CONNECTION = '127.0.0.1 0 127.0.0.1 0';
 
 // The person's global skills and rules in their own `~/.gemini`; the sign-in, hooks and MCP servers stay the account's.
-const ANTIGRAVITY_LINKS = ['config/skills', 'config/rules', 'antigravity-cli/skills', 'AGENTS.md', 'GEMINI.md', 'config/skills.json'];
+const ANTIGRAVITY_LINKS = ['config/skills', 'config/rules', 'antigravity-cli/skills', 'skills', 'AGENTS.md', 'GEMINI.md', 'config/skills.json'];
 
 /*
  * agy 1.5 keeps a Google sign-in in one keyring entry for every `GEMINI_HOME` unless it believes it runs over SSH; then
