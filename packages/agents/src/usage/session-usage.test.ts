@@ -125,6 +125,26 @@ test('a Codex thread takes in the threads it spawned, at every depth, but not a 
     expect(await inputs()).toEqual([11_100, 11_000, 100_000]);
 });
 
+test('a thread that counted nothing itself still passes on what the threads under it used', async () => {
+    // Everything of this thread falls in the first second, where a transcript repeats the one it came from.
+    const silent = codexThread('child', { parent_thread_id: 'root' }, 1_000)
+        .replaceAll('09:05:01.000', '09:00:00.100')
+        .replaceAll('09:05:02.000', '09:00:00.900');
+
+    const { codex, start } = await workspace({
+        'codex/root.jsonl': codexSession('root', 100),
+        'codex/child.jsonl': silent,
+        'codex/grandchild.jsonl': codexThread('grandchild', { parent_thread_id: 'child' }, 10_000)
+    });
+
+    const root = async (): Promise<number[]> => (await start().sessions([{ provider: 'codex', sessionId: 'root' }])).map((session) => session.totals.input);
+    expect(await root()).toEqual([10_100]);
+
+    // From the lines of the history alone.
+    await rm(join(codex, 'child.jsonl'));
+    expect(await root()).toEqual([10_100]);
+});
+
 test('a thread whose transcript was still empty on the first read counts for the thread that spawned it', async () => {
     const { codex, start } = await workspace({ 'codex/root.jsonl': codexSession('root', 100), 'codex/child.jsonl': '' });
     const root = async (): Promise<number[]> => (await start().sessions([{ provider: 'codex', sessionId: 'root' }])).map((session) => session.totals.input);

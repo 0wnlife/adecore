@@ -119,11 +119,12 @@ export class UsageStore {
     parents(): ReadonlyMap<string, string> {
         const parents = new Map<string, string>();
 
-        for (const { provider, records, tail, parentId } of this.usage.values()) {
-            const own = records[0] ?? tail[0];
+        for (const { provider, records, tail, parentId, sessionId } of this.usage.values()) {
+            // A history from before the session was kept has it in its records alone.
+            const own = sessionId ?? (records[0] ?? tail[0])?.sessionId;
 
             if (parentId !== undefined && own !== undefined) {
-                parents.set(sessionKey(provider, own.sessionId), sessionKey(provider, parentId));
+                parents.set(sessionKey(provider, own), sessionKey(provider, parentId));
             }
         }
 
@@ -148,7 +149,13 @@ export class UsageStore {
         this.setState(path, state);
         const known = this.usage.get(path);
 
-        if (added.records.length === 0 && known?.provider === added.provider && isDeepStrictEqual(known.tail, added.tail)) {
+        if (
+            added.records.length === 0 &&
+            known?.provider === added.provider &&
+            isDeepStrictEqual(known.tail, added.tail) &&
+            (added.parentId ?? known.parentId) === known.parentId &&
+            (added.sessionId ?? known.sessionId) === known.sessionId
+        ) {
             return;
         }
 

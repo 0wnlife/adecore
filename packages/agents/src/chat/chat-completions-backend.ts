@@ -279,6 +279,8 @@ export class ChatCompletionsBackend implements ChatBackend {
                 await this.save();
             } catch (error) {
                 failure = this.sentenceOf(error) ?? `${name} could not save this conversation.`;
+                // Waiting for a limit to pass does not help a conversation that cannot be kept.
+                limit = undefined;
             }
 
             this.controller = null;

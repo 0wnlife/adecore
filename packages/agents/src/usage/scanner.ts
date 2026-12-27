@@ -470,7 +470,7 @@ export class UsageScanner {
             provider,
             records: withAccount(parsed.records, accountOf),
             tail: withAccount(parsed.tail, accountOf),
-            ...(parsed.codex?.parentId === undefined ? {} : { parentId: parsed.codex.parentId })
+            ...(parsed.codex?.parentId === undefined ? {} : { parentId: parsed.codex.parentId, sessionId: parsed.codex.sessionId })
         };
 
         const state: ScanState = {

@@ -57,7 +57,20 @@ async function readStart(root: string, path: string): Promise<{ text: string; cu
             throw new Error('The instructions are not a file.');
         }
 
-        const { buffer, bytesRead } = await handle.read(Buffer.alloc(MAX_BYTES + 1), 0, MAX_BYTES + 1, 0);
+        const buffer = Buffer.alloc(MAX_BYTES + 1);
+        let bytesRead = 0;
+
+        // One read may return less than there is, on a network drive for one.
+        while (bytesRead < buffer.length) {
+            const read = await handle.read(buffer, bytesRead, buffer.length - bytesRead, bytesRead);
+
+            if (read.bytesRead === 0) {
+                break;
+            }
+
+            bytesRead += read.bytesRead;
+        }
+
         const cut = bytesRead > MAX_BYTES;
 
         // The path was checked before it was opened, and what was read has to be what the check saw.

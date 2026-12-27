@@ -13,6 +13,8 @@ export interface FileUsage {
     tail: UsageRecord[];
     /* The session that spawned the one this transcript belongs to; absent for one a person started. */
     parentId?: string;
+    /* The session of a transcript with a parent, which a thread that counted nothing itself has in no record. */
+    sessionId?: string;
 }
 
 /*
@@ -46,8 +48,9 @@ interface EntryLine {
     a: string[];
     r: RecordRow[];
     t: RecordRow[];
-    /* The session that spawned this one. */
+    /* The session that spawned this one, and the session itself. */
     u?: string;
+    i?: string;
 }
 
 export function encodeHeader(header: HistoryHeader): string {
@@ -69,7 +72,8 @@ export function encodeEntry(entry: HistoryEntry): string {
         a: accounts,
         r: rows,
         t: tail,
-        ...(entry.usage.parentId === undefined ? {} : { u: entry.usage.parentId })
+        ...(entry.usage.parentId === undefined ? {} : { u: entry.usage.parentId }),
+        ...(entry.usage.sessionId === undefined ? {} : { i: entry.usage.sessionId })
     };
 
     return `${JSON.stringify(line)}\n`;
@@ -101,7 +105,17 @@ function decodeEntry(text: string): HistoryEntry | null {
         return null;
     }
 
-    return { path: line.p, op: line.op, usage: { provider, records, tail, ...(typeof line.u === 'string' ? { parentId: line.u } : {}) } };
+    return {
+        path: line.p,
+        op: line.op,
+        usage: {
+            provider,
+            records,
+            tail,
+            ...(typeof line.u === 'string' ? { parentId: line.u } : {}),
+            ...(typeof line.i === 'string' ? { sessionId: line.i } : {})
+        }
+    };
 }
 
 function previousUsage(usage: ReadonlyMap<string, FileUsage>, entry: HistoryEntry): FileUsage | undefined {
@@ -111,10 +125,11 @@ function previousUsage(usage: ReadonlyMap<string, FileUsage>, entry: HistoryEntr
 }
 
 /* A transcript read while it was still empty only says on a later line which session spawned it. */
-function parentOf(known: FileUsage, added: FileUsage): Pick<FileUsage, 'parentId'> {
+function parentOf(known: FileUsage, added: FileUsage): Pick<FileUsage, 'parentId' | 'sessionId'> {
     const parentId = added.parentId ?? known.parentId;
+    const sessionId = added.sessionId ?? known.sessionId;
 
-    return parentId === undefined ? {} : { parentId };
+    return { ...(parentId === undefined ? {} : { parentId }), ...(sessionId === undefined ? {} : { sessionId }) };
 }
 
 /* Folds one line into what every path counted. */

@@ -365,6 +365,23 @@ describe('a chat on a chat completions API', () => {
         expect(await busy.until(isDone)).not.toHaveProperty('limit');
     });
 
+    test('a conversation that could not be saved ends without the limit, so nothing goes on with it once that passes', async () => {
+        const chat = await rig([() => new Response('', { status: 429 })], {
+            httpError: async () => {
+                await rm(chat.directory, { recursive: true });
+                await writeFile(chat.directory, 'in the way');
+
+                return new ApiLimitError('Api reached the limit of the plan.', { kind: 'usage', resetsAt: 5000 });
+            }
+        });
+
+        await chat.backend.start();
+        chat.backend.sendTurn(turn);
+        const done = await chat.until(isDone);
+        expect(done).toMatchObject({ state: 'error', error: 'Api could not save this conversation.' });
+        expect(done).not.toHaveProperty('limit');
+    });
+
     test('a stop ends the turn at once while the host still reads what a status means', async () => {
         const asked = Promise.withResolvers<void>();
 
