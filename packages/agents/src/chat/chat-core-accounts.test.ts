@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ProviderAccountMap } from '@adecore/agent-contracts';
 import type { BackendHost } from '../backends/backend.ts';
+import { createApiChatProvider } from '../providers/api-chat-provider.ts';
 import { createClaudeProvider } from '../providers/claude-provider.ts';
 import { ProviderRegistry } from '../providers/registry.ts';
 import { SkillIndex } from '../skills.ts';
@@ -268,5 +269,29 @@ describe('where ChatCore finds the skills of a chat', () => {
         });
 
         expect(await names(core.skillsIn('anthropic-claude-api', home))).toEqual(['on-the-api']);
+    });
+
+    test('a provider whose backend runs no skills lists none, whatever lies in the folders of a CLI', async () => {
+        await writeSkill(join(home, '.claude'), 'at-home');
+
+        const provider = createApiChatProvider({
+            kind: 'nanogpt',
+            name: 'Api',
+            version: 'Subscription',
+            service: { catalog: claudeProvider.catalog, status: () => ({ configured: true, models: 1 }), onChange: () => () => undefined },
+            createBackend: claudeProvider.createBackend
+        });
+
+        core = new ChatCore({
+            providers: new ProviderRegistry({ detect: async () => ({ installed: true, version: 'test' }), providers: [provider] }),
+            store: new ChatStore(root),
+            attachments: new AttachmentStore(root),
+            env: { HOME: home, USERPROFILE: home, PATH: '/bin' },
+            skills: new SkillIndex({ home })
+        });
+
+        await core.create({ chatId: 'api', cwd: home, provider: 'nanogpt' });
+        expect(await core.skills('api')).toEqual([]);
+        expect(await core.skillsIn('nanogpt', home)).toEqual([]);
     });
 });

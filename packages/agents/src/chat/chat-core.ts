@@ -1567,8 +1567,12 @@ export class ChatCore {
         }
     }
 
-    skills(chatId: string): Promise<ChatSkill[]> {
+    async skills(chatId: string): Promise<ChatSkill[]> {
         const session = this.require(chatId);
+
+        if (!this.runsSkills(session.info.provider)) {
+            return [];
+        }
 
         return session.skills(() => this.skillIndex.list(session.info.provider, session.info.cwd, this.skillOptionsOf(session.info)));
     }
@@ -1577,8 +1581,12 @@ export class ChatCore {
      * What a CLI would run as a skill in a folder before any chat of it exists there, such as for a prompt saved to send later.
      * Without an account, the default one's.
      */
-    skillsIn(provider: AgentKind, cwd: string, account?: string): Promise<ChatSkill[]> {
-        return this.skillIndex.list(provider, cwd, this.skillOptionsOf({ provider, account }));
+    async skillsIn(provider: AgentKind, cwd: string, account?: string): Promise<ChatSkill[]> {
+        return this.runsSkills(provider) ? this.skillIndex.list(provider, cwd, this.skillOptionsOf({ provider, account })) : [];
+    }
+
+    private runsSkills(provider: AgentKind): boolean {
+        return this.providers.get(provider).capabilities.skills !== false;
     }
 
     /* Ends the chat's CLI and keeps its conversation; the next message resumes it in a process that reads its skills and plugins again. */

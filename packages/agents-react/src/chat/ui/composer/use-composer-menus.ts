@@ -11,6 +11,8 @@ import { usePromptMenus, type PromptMenus } from './use-prompt-menus';
 // Commands the composer handles itself; the CLI's own ones are sent through as text.
 const LOCAL_COMMANDS = ['model', 'compact', 'clear'];
 
+const NO_SKILLS: readonly ChatSkill[] = [];
+
 interface MenusInput {
     chatId: string;
     info: ChatThreadInfo;
@@ -28,12 +30,17 @@ export function useComposerMenus({ chatId, info, capabilities, providerName, dra
     const accountRule = useHostAccountRule(scope.id, chatId);
     const hostSkills = useHostSkills(scope.id, chatId);
     const [skills, setSkills] = useState<ChatSkill[]>([]);
+    const runsSkills = capabilities?.skills !== false;
 
     /*
      * The host's skill list, once per chat, again once the CLI announced its own after the first message,
      * and again when its process comes or goes, which is when a restart reads new skills.
      */
     useEffect(() => {
+        if (!runsSkills) {
+            return;
+        }
+
         let stale = false;
         // Without a process, the host answers from its scan of the folder, narrowed to what the CLI announced,
         // so chats alike in those share a request. A running CLI may answer for itself.
@@ -51,14 +58,14 @@ export function useComposerMenus({ chatId, info, capabilities, providerName, dra
         return () => {
             stale = true;
         };
-    }, [scope, chatId, info.provider, info.cwd, info.skills, info.running]);
+    }, [scope, chatId, info.provider, info.cwd, info.skills, info.running, runsSkills]);
 
     return usePromptMenus({
         draft,
         inputRef,
         // A CLI that does not expand `@path` gets the text as it is, so the picker stays out of the way.
         cwd: capabilities?.mentions === false ? null : info.cwd,
-        skills,
+        skills: runsSkills ? skills : NO_SKILLS,
         hostSkills,
         slashCommands: info.slashCommands,
         localCommands: LOCAL_COMMANDS,

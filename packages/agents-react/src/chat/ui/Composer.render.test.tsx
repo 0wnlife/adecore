@@ -1035,6 +1035,13 @@ describe('skills and commands', () => {
         const ownSkills = [{ name: 'own-design', title: 'design', description: 'Design a screen', icon: mark }];
         const cliSkills = [{ name: 'design', description: '' }, ...skills] as ChatSkill[];
 
+        test('are the only ones offered where the backend runs no skills of a CLI', async () => {
+            const composer = await mount({ skills: cliSkills, capabilities: { skills: false }, host: { useSkills: () => ownSkills } });
+            await settle();
+            await composer.type('$des');
+            expect([...composer.page.host.querySelectorAll('[role="option"]')].map((option) => option.textContent)).toEqual(['designDesign a screen']);
+        });
+
         test('stand above a CLI skill of the same title under their own mark, found by title', async () => {
             const composer = await mount({ skills: cliSkills, host: { useSkills: () => ownSkills } });
             await settle();

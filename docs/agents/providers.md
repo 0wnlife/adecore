@@ -212,7 +212,7 @@ const provider = createApiChatProvider({
 });
 ```
 
-`createApiChatProvider` takes a `service`: the `catalog`, a `status()` with whether a key is set and how many models it brought, and `onChange`. The provider counts as installed once both are there, and runs only as a chat.
+`createApiChatProvider` takes a `service`: the `catalog`, a `status()` with whether a key is set and how many models it brought, and `onChange`. The provider counts as installed once both are there, and runs only as a chat. It reports `skills: false`, so `skills.list` answers with none and the composer offers only the host's own skills, whose text the host puts in front of the message.
 
 `createChatCompletionsBackend` takes the options above. The API keeps no conversation, so the backend keeps the thread as `<session id>.json` in `directory()`. It writes the file after every step and reads it back on resume. A request goes to `<url>/chat/completions` with the key as a bearer token and follows no redirect. Every error the backend writes starts with `name`, and only such an error and `words.disconnected` reach the person. Any other failure ends the turn with `words.failed`, since a raw error can quote the key. Build `httpError(status)` from the status alone, and start its message with `name`. The `words` are the sentences that tell a person what to do in your app.
 
