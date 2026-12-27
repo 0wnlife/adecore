@@ -420,7 +420,8 @@ function spelledIn({ text, referenceNames = {} }: Spelled): string[] {
 /*
  * What two drafts call what they point at, once they are one, which holds one name per id. A draft keeps
  * the name of a pick a person deleted again, so the name that stands in a text goes first. Where both
- * texts hold another name for the same thing, the one below takes over that of the one above.
+ * texts hold another name for the same thing, the one below takes over that of the one above. Where they
+ * hold one name for two things, the one below gets a number, since a name finds what it stands for.
  */
 function spelledAlike(above: Spelled, below: ChatDraft): { below: Pick<ChatDraft, 'text' | 'imageRefs'>; names: Record<string, string> } {
     const names = { ...below.referenceNames, ...above.referenceNames };
@@ -433,6 +434,22 @@ function spelledAlike(above: Spelled, below: ChatDraft): { below: Pick<ChatDraft
         if (!usedAbove.has(id)) {
             names[id] = name;
         } else if (names[id] !== name) {
+            other.push({ id, name });
+        }
+    }
+
+    const namesAbove = new Set(Object.keys(above.referenceNames ?? {}).map((id) => names[id]));
+
+    for (const [id, name] of Object.entries(below.referenceNames ?? {})) {
+        if (above.referenceNames?.[id] === undefined && namesAbove.has(name)) {
+            const taken = new Set(Object.values(names));
+            let number = 2;
+
+            while (taken.has(`${name} ${number}`)) {
+                number++;
+            }
+
+            names[id] = `${name} ${number}`;
             other.push({ id, name });
         }
     }

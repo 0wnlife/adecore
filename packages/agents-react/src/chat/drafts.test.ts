@@ -20,6 +20,7 @@ import {
     type ChatDraft
 } from './drafts';
 import { draftPills, FILE_PLACEHOLDER, fromWire, IMAGE_PLACEHOLDER, placeholderOf, toWire, uploadKey, type ImageRef } from './image-refs';
+import { presentReferences } from './mentions';
 
 describe('text offered to a chat prompt', () => {
     test('goes under what was typed, never over it', () => {
@@ -139,6 +140,17 @@ describe('a queued message taken back to edit', () => {
             expect(draft.referenceNames).toEqual({ 'view-a': 'Old' });
             expect(draft.text).toContain('#Old');
         }
+    });
+
+    test('numbers a name that both texts hold for another thing, so each still finds its own', () => {
+        const draftOf = (id: string, text = 'see #Plan'): ChatDraft => ({ ...EMPTY_DRAFT, text, references: [id], referenceNames: { [id]: 'Plan' } });
+        const { draft } = joinDrafts(draftOf('one'), draftOf('two', '#Plan first'));
+        const { draft: three } = joinDrafts(draft, draftOf('three'));
+
+        expect(three.text).toBe('see #Plan\n\n#Plan 2 first\n\nsee #Plan 3');
+        expect(three.referenceNames).toEqual({ one: 'Plan', two: 'Plan 2', three: 'Plan 3' });
+        const tokens = Object.entries(three.referenceNames!).map(([id, name]) => ({ id, name }));
+        expect(presentReferences(three.text, three.references, tokens)).toEqual(['one', 'two', 'three']);
     });
 
     test('gives two names of one thing the same spelling, and its files stay in place', () => {

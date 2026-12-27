@@ -463,7 +463,8 @@ function rowsForItems(
             continue;
         }
 
-        const card = item.kind === 'tool' ? runCardOf(item, options.toolLooks) : null;
+        // Without tool lines there is no card either, and a thought between two calls stands by itself.
+        const card = item.kind === 'tool' && options.hideTools !== true ? runCardOf(item, options.toolLooks) : null;
 
         if (item.kind === 'tool' && card !== null) {
             flushTools(tools, rows, options, trace);
@@ -486,7 +487,7 @@ function rowsForItems(
         }
 
         // An answered request to run one of its calls says nothing the card does not, and a turned down one shows there as failed.
-        if (run !== null && item.kind === 'approval' && approvesCard(item, run.card, items, options)) {
+        if (options.hideTools !== true && item.kind === 'approval' && approvesCard(item, items, options)) {
             continue;
         }
 
@@ -614,10 +615,10 @@ export function latestCardOf(rows: readonly TimelineRow[]): string | null {
     return rows.findLast((row) => row.kind === 'work-card')?.id ?? null;
 }
 
-function approvesCard(approval: ChatApprovalItem, card: ToolRunCard, items: readonly ChatThreadItem[], options: TimelineOptions): boolean {
+function approvesCard(approval: ChatApprovalItem, items: readonly ChatThreadItem[], options: TimelineOptions): boolean {
     return (
         approval.toolUseId !== null &&
-        items.some((item) => item.kind === 'tool' && item.toolUseId === approval.toolUseId && runCardOf(item, options.toolLooks) === card)
+        items.some((item) => item.kind === 'tool' && item.toolUseId === approval.toolUseId && runCardOf(item, options.toolLooks) !== null)
     );
 }
 

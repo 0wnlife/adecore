@@ -13,23 +13,25 @@ export function canForkWith(provider: Pick<ProviderInfo, 'capabilities'>): boole
     return provider.capabilities.fork === true;
 }
 
+type ForkSource = Pick<ChatThreadInfo, 'provider' | 'agentSessionId'>;
+
 /*
- * The providers a fork can go on with. The chat's own is among them only when it can fork; on any other one the
- * fork reads the conversation as text, whether or not the original's provider can fork.
+ * The providers a fork can go on with. The chat's own is among them only when it can fork, and with `source` only
+ * when it has a conversation there; on any other one the fork reads the conversation as text.
  */
-export function forkTargets(providers: readonly ProviderInfo[]): ProviderInfo[] {
-    return providers.filter((entry) => entry.installed && entry.capabilities.chat && canForkWith(entry));
+export function forkTargets(providers: readonly ProviderInfo[], source?: ForkSource): ProviderInfo[] {
+    return providers.filter(
+        (entry) => entry.installed && entry.capabilities.chat && canForkWith(entry) && (source?.agentSessionId !== null || entry.kind !== source.provider)
+    );
 }
 
 /* What keeps the conversation of a chat from going on in a fork, whatever its turns do; null when nothing does. */
-export function conversationRefusal(source: Pick<ChatThreadInfo, 'provider' | 'agentSessionId'>, providers: readonly ProviderInfo[]): string | null {
-    const own = providers.find((entry) => entry.kind === source.provider);
-
-    if (own === undefined || !own.installed || !canForkWith(own)) {
-        return forkTargets(providers).length > 0 ? null : i18next.t('agent-chat:fork.refusal.cliCannotFork');
+export function conversationRefusal(source: ForkSource, providers: readonly ProviderInfo[]): string | null {
+    if (forkTargets(providers, source).length > 0) {
+        return null;
     }
 
-    return source.agentSessionId === null ? i18next.t('agent-chat:fork.refusal.noConversation') : null;
+    return i18next.t(forkTargets(providers).length > 0 ? 'agent-chat:fork.refusal.noConversation' : 'agent-chat:fork.refusal.cliCannotFork');
 }
 
 /* Where a fork goes on after, as the dialog words it. */

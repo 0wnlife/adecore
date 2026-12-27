@@ -1114,6 +1114,12 @@ describe('a run of calls the host draws as a card', () => {
         const rows = deriveTimelineRows([at('1', 'mcp__orbit__state'), approval, at('2', 'mcp__orbit__act')], carded);
 
         expect(rows.map((row) => row.kind)).toEqual(['work-card']);
+        expect(deriveTimelineRows([approval, at('2', 'mcp__orbit__act')], carded).map((row) => row.kind)).toEqual(['work-card']);
+    });
+
+    test('keeps the thoughts between its calls when tool lines are left out', () => {
+        const items = [at('1', 'mcp__orbit__state'), thought('h1'), at('2', 'mcp__orbit__act')];
+        expect(deriveTimelineRows(items, { ...carded, hideTools: true }).map((row) => row.id)).toEqual(['h1']);
     });
 
     test('stays in sight once its turn folds, unless tool lines are left out', () => {

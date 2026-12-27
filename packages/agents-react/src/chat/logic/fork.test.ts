@@ -108,9 +108,22 @@ describe('fork', () => {
         const [claude] = host.providers as [ProviderInfo];
         const gone = { ...claude, installed: false };
         const other = { ...claude, kind: 'codex' } as ProviderInfo;
+        const noChat = { ...claude, capabilities: { ...claude.capabilities, chat: false } };
 
         expect(forkRefusal(info(), items.t1, { loaded: true, providers: [gone] })).toBe('This agent cannot fork its conversation');
         expect(forkRefusal(info({ agentSessionId: null }), items.t1, { loaded: true, providers: [gone, other] })).toBeNull();
+        expect(forkRefusal(info(), items.t1, { loaded: true, providers: [noChat] })).toBe('This agent cannot fork its conversation');
+        expect(forkRefusal(info({ agentSessionId: null }), items.t1, { loaded: true, providers: [noChat, other] })).toBeNull();
+    });
+
+    test('a chat without a conversation at its own provider goes on in another one', () => {
+        const [claude] = host.providers as [ProviderInfo];
+        const other = { ...claude, kind: 'codex' } as ProviderInfo;
+        const source = info({ agentSessionId: null });
+
+        expect(forkRefusal(source, items.t1, { loaded: true, providers: [claude, other] })).toBeNull();
+        expect(forkTargets([claude, other], source)).toEqual([other]);
+        expect(forkTargets([claude, other], info())).toEqual([claude, other]);
     });
 
     test('before the host named its CLIs, a settled turn is refused until it did, also of a CLI that forks', () => {
