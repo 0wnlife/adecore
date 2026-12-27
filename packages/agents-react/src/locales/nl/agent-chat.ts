@@ -465,6 +465,7 @@ export default {
             maybeSent: 'Het antwoord bleef uit, dus dit bericht is mogelijk al verstuurd. Kijk in het gesprek voordat je het terugzet.',
             maybeQueued: 'Het antwoord bleef uit, dus dit bericht staat mogelijk nog in de wachtrij. Kijk in de wachtrij voordat je het terugzet.',
             queuedNotSavable: 'Een bericht uit de wachtrij kan nu niet worden opgeslagen. Je wijziging blijft hier staan.',
+            offeredUnderEdit: 'Toegevoegd aan je concept, niet aan dit bericht uit de wachtrij.',
             heldWaits: 'Dit bericht wacht hier tot je het terugzet.',
             heldDoesNotFit: 'Dit bericht wacht hier: de bestanden passen niet naast die in het invoerveld.',
             heldWhileEditing: 'Een bericht wacht hier tot je klaar bent met het bericht uit de wachtrij.',
