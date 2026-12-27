@@ -13,6 +13,25 @@ export function canForkWith(provider: Pick<ProviderInfo, 'capabilities'>): boole
     return provider.capabilities.fork === true;
 }
 
+/*
+ * The providers a fork can go on with. The chat's own is among them only when it can fork; on any other one the
+ * fork reads the conversation as text, whether or not the original's provider can fork.
+ */
+export function forkTargets(providers: readonly ProviderInfo[]): ProviderInfo[] {
+    return providers.filter((entry) => entry.installed && entry.capabilities.chat && canForkWith(entry));
+}
+
+/* What keeps the conversation of a chat from going on in a fork, whatever its turns do; null when nothing does. */
+export function conversationRefusal(source: Pick<ChatThreadInfo, 'provider' | 'agentSessionId'>, providers: readonly ProviderInfo[]): string | null {
+    const own = providers.find((entry) => entry.kind === source.provider);
+
+    if (own === undefined || !canForkWith(own)) {
+        return forkTargets(providers).length > 0 ? null : i18next.t('agent-chat:fork.refusal.cliCannotFork');
+    }
+
+    return source.agentSessionId === null ? i18next.t('agent-chat:fork.refusal.noConversation') : null;
+}
+
 /* Where a fork goes on after, as the dialog words it. */
 interface ForkPoint {
     turnId: string;
@@ -47,14 +66,10 @@ export function forkRefusal(info: ChatThreadInfo | null, turn: ChatThreadItem | 
         return i18next.t('agent-chat:fork.refusal.agentsLoading');
     }
 
-    const provider = host.providers.find((entry) => entry.kind === info.provider);
+    const refusal = conversationRefusal(info, host.providers);
 
-    if (provider === undefined || !canForkWith(provider)) {
-        return i18next.t('agent-chat:fork.refusal.cliCannotFork');
-    }
-
-    if (info.agentSessionId === null) {
-        return i18next.t('agent-chat:fork.refusal.noConversation');
+    if (refusal !== null) {
+        return refusal;
     }
 
     if (turn.state === 'running' || info.activeTurnId !== null) {

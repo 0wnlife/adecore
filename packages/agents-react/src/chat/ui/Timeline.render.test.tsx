@@ -1,4 +1,5 @@
 import { expect, spyOn, test } from 'bun:test';
+import type { ProviderInfo } from '@adecore/agent-contracts';
 import { createPage } from '@adecore/editor/testing';
 import { Activity, act, Profiler } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -8,6 +9,7 @@ import { lendPage } from '../../page-globals.fixture.test';
 import { ChatScopeContext } from '../../scope';
 import { IDLE_TRANSPORT, testScope } from '../../scope.fixture.test';
 import { useChats } from '../../state/chats';
+import { useProvidersStore } from '../../state/providers';
 import { ManualResizeObserver, nameOf, renderTracker, type Fiber } from '../render-harness.fixture.test';
 import { jumpToTimelineItem, jumpToTimelineTurn, timelineAtEnd } from '../timeline-scroll';
 import { Timeline } from './Timeline';
@@ -943,6 +945,29 @@ test('a retained reading position republishes its jump-to-end state after Activi
         expect(page.host.querySelector('.chat-scroll')).toBe(scroller);
         expect(timelineAtEnd('chat')).toBe(false);
     });
+});
+
+test('a message of a chat whose provider cannot fork offers a fork once another provider can take it', async () => {
+    const provider = (kind: string, fork: boolean) => ({ kind, installed: true, capabilities: { chat: true, fork } }) as unknown as ProviderInfo;
+    const turn: ChatThreadItem = { id: 'turn-1', kind: 'turn', turnId: 'turn-1', createdAt: 1, state: 'done', endedAt: 2, costUsd: 0 };
+    const setup = { items: [turn, ...threadOf().slice(0, 2)], info: { ...infoOf(null), provider: 'plain' }, host: { fork: () => undefined } };
+
+    try {
+        await mounted(
+            { rowHeights: [60, 60, 60], composerHeight: 0 },
+            null,
+            async ({ page }) => {
+                const offered = () => page.host.querySelectorAll('[aria-label="Fork from here"]').length;
+                await act(async () => useProvidersStore.getState().setProviders(scope.id, [provider('plain', false)]));
+                expect(offered()).toBe(0);
+                await act(async () => useProvidersStore.getState().setProviders(scope.id, [provider('plain', false), provider('claude', true)]));
+                expect(offered()).toBeGreaterThan(0);
+            },
+            setup
+        );
+    } finally {
+        useProvidersStore.getState().forget(scope.id);
+    }
 });
 
 test('usage ticks on chat status do not re-render Timeline or MessageActions', async () => {

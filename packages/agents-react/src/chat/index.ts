@@ -20,6 +20,7 @@ export { stripAnsi } from './logic/ansi';
 export {
     canForkWith,
     forkRefusal,
+    forkTargets,
     summaryRefusal,
     lastSettledTurn,
     forkPointOf,

@@ -11,7 +11,7 @@ import { useChatScope } from '../../scope';
 import { useChatRow, useChats } from '../../state/chats';
 import { useProviders } from '../../state/providers';
 import { placeBookmark } from '../bookmarks';
-import { canForkWith } from '../logic/fork';
+import { conversationRefusal } from '../logic/fork';
 import { markdownOf, messageTextOf } from '../logic/timeline-copy';
 import { copyWithChips, messageClipboardChips } from './chip-clipboard';
 import type { ReferenceLookup } from './reference-lookup';
@@ -61,22 +61,18 @@ function MessageActionsBody({ chatId, row, lookupRef }: { chatId: string; row: M
         const info = chat?.info;
         const turn = chat?.structure[turnId];
 
-        if (info === undefined || info.agentSessionId === null || info.activeTurnId !== null || turn?.kind !== 'turn' || turn.state === 'running') {
+        if (info === undefined || info.activeTurnId !== null || turn?.kind !== 'turn' || turn.state === 'running') {
             return null;
         }
 
         return info.provider;
     });
 
-    const canFork = useProviders((state) => {
-        if (forkProvider === null || !state.loaded) {
-            return false;
-        }
+    const agentSessionId = useChatRow(chatId, (chat) => chat?.info?.agentSessionId ?? null);
 
-        const provider = state.providers.find((entry) => entry.kind === forkProvider);
-
-        return provider !== undefined && canForkWith(provider);
-    });
+    const canFork = useProviders(
+        (state) => forkProvider !== null && state.loaded && conversationRefusal({ provider: forkProvider, agentSessionId }, state.providers) === null
+    );
 
     const copyState = useChatRow(chatId, (chat) => {
         const item = chat?.items[row.id];

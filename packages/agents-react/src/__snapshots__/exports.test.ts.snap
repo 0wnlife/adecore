@@ -99,6 +99,7 @@ exports[`the public API ./chat exports these names 1`] = `
   "forkPointOf",
   "forkRefusal",
   "forkShapes",
+  "forkTargets",
   "handbackReportOf",
   "jumpToTimelineItem",
   "jumpToTimelineTurn",
