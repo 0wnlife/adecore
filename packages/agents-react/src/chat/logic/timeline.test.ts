@@ -12,6 +12,7 @@ import {
     findSubagentBranch,
     isBlock,
     keepUnchangedRows,
+    latestCardOf,
     summarizeGroup,
     summarizeTurn,
     turnLabel
@@ -1055,6 +1056,79 @@ describe('runs of a tool look', () => {
             kind: 'turn-fold',
             work: ['Used Orbit probe 1 times', 'Sent 1 message']
         });
+    });
+});
+
+describe('a run of calls the host draws as a card', () => {
+    const card = { takes: (name: string) => name !== 'apps', Card: () => null };
+    const looks = [{ server: 'orbit', Mark: () => null, describe: (name: string) => ({ label: name }), runCard: card }];
+    const carded = { ...options, toolLooks: looks };
+
+    const thought = (id: string): ChatThreadItem => ({
+        id,
+        kind: 'thinking',
+        createdAt: 2000,
+        turnId: null,
+        text: 'Now the subject',
+        streaming: false,
+        endedAt: 2500
+    });
+    const reply: ChatThreadItem = { id: 'a1', kind: 'assistant', createdAt: 5000, turnId: null, text: 'Halfway.', streaming: false };
+    const at = (id: string, name: string): ChatThreadItem => ({ ...tool(id, name, {}), turnId: null });
+
+    test('goes on over a thought, which moves in once a call follows it', () => {
+        const rows = deriveTimelineRows([at('1', 'mcp__orbit__state'), thought('h1'), at('2', 'mcp__orbit__act'), thought('h2')], carded);
+
+        expect(rows.map((row) => row.kind)).toEqual(['work-card', 'thinking']);
+        expect(rows[0]).toMatchObject({ id: 'card-1', items: [{ id: '1' }, { id: 'h1' }, { id: '2' }] });
+        expect(rows[1]).toMatchObject({ id: 'h2' });
+    });
+
+    test('ends at a reply and at a call the card does not take', () => {
+        const items = [
+            at('1', 'mcp__orbit__state'),
+            reply,
+            at('2', 'mcp__orbit__act'),
+            at('3', 'Bash'),
+            at('4', 'mcp__orbit__act'),
+            at('5', 'mcp__orbit__apps')
+        ];
+        const rows = deriveTimelineRows(items, carded);
+
+        expect(rows.map((row) => row.kind)).toEqual(['work-card', 'assistant', 'work-card', 'work-group', 'work-card', 'work-group']);
+        expect(latestCardOf(rows)).toBe('card-4');
+    });
+
+    test('leaves out the answered requests to run its calls', () => {
+        const approval: ChatThreadItem = {
+            id: 'p1',
+            kind: 'approval',
+            createdAt: 3000,
+            turnId: null,
+            requestId: 'r1',
+            toolName: 'mcp__orbit__act',
+            toolUseId: tool('2', 'mcp__orbit__act', {}).toolUseId,
+            input: {},
+            decision: 'allow'
+        } as ChatThreadItem;
+        const rows = deriveTimelineRows([at('1', 'mcp__orbit__state'), approval, at('2', 'mcp__orbit__act')], carded);
+
+        expect(rows.map((row) => row.kind)).toEqual(['work-card']);
+    });
+
+    test('stays in sight once its turn folds, unless tool lines are left out', () => {
+        const turn: ChatThreadItem[] = [
+            { id: 't1', kind: 'turn', createdAt: 1000, turnId: 't1', state: 'done', endedAt: 13_000, costUsd: 0 },
+            tool('0', 'Bash', { command: 'ls' }),
+            tool('1', 'mcp__orbit__act', {}),
+            { id: 'a1', kind: 'assistant', createdAt: 5000, turnId: 't1', text: 'Done.', streaming: false }
+        ];
+
+        const rows = deriveTimelineRows(turn, carded);
+
+        expect(rows.map((row) => row.kind)).toEqual(['turn-fold', 'work-card', 'assistant']);
+        expect(rows[0]).toMatchObject({ work: ['Ran 1 command'] });
+        expect(deriveTimelineRows(turn, { ...carded, hideTools: true }).map((row) => row.kind)).toEqual(['turn-fold', 'assistant']);
     });
 });
 

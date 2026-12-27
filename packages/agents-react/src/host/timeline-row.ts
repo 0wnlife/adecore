@@ -15,7 +15,7 @@ import type {
     ModelSelection
 } from '@adecore/agent-contracts';
 import type { ChatThreadItem, ChatThreadTurn } from '../chat-sink';
-import type { CommandLook, CommandLookSent, ThreadCard, ToolLook } from './host';
+import type { CommandLook, CommandLookSent, ThreadCard, ToolLook, ToolRunCard } from './host';
 
 /* A look of the host's own: a program in a shell call, or an MCP server. */
 export type Look = CommandLook | ToolLook;
@@ -57,6 +57,8 @@ export type TimelineRow =
     // `look` is set when every call is a run of that look and the summary is its sentence.
     | { kind: 'work-group'; id: string; tools: ChatToolItem[]; summary: string; expanded: boolean; look?: Look }
     | { kind: 'work-live'; id: string; tool: ChatToolItem }
+    // A run of calls the host draws as one card, with the thoughts between them (`ToolLook.runCard`).
+    | { kind: 'work-card'; id: string; card: ToolRunCard; items: Array<ChatToolItem | ChatThinkingItem>; expanded: boolean }
     // The agent's own to-do list, one per turn, as its last update left it; `tool` is the call that began it. `toggleId` opens or closes it.
     | { kind: 'todos'; id: string; tool: ChatToolItem; todos: TodoItem[]; running: boolean; expanded: boolean; toggleId: string }
     // The latest thought of a running turn, repeated over the image generation it led to; `at` is when that call began.

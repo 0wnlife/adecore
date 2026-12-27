@@ -6,7 +6,7 @@ import { useChatHost } from '../../host/host';
 import { useHostHidesToolCalls } from '../../host/host-hooks';
 import { useChatScope } from '../../scope';
 import { useChatRow } from '../../state/chats';
-import { deriveTimelineRows } from '../logic/timeline';
+import { deriveTimelineRows, latestCardOf } from '../logic/timeline';
 import { EMPTY_TARGET, readTimelineTarget, type TimelineTarget } from '../logic/timeline-target';
 import { useChatPreferences } from '../preferences';
 import { readingWidthStyle } from '../reading-width';
@@ -98,6 +98,7 @@ export function SubagentTimeline({
         toolLooks,
         hideTools
     });
+    const latestCard = latestCardOf(rows);
 
     useLayoutEffect(() => {
         const element = scrollRef.current;
@@ -201,6 +202,7 @@ export function SubagentTimeline({
                                                 <Row
                                                     row={row}
                                                     chatId={chatId}
+                                                    latestCard={latestCard}
                                                     toggleGroup={groups.toggle}
                                                     toggleTurn={() => undefined}
                                                     toggleSubagent={subagents.toggle}

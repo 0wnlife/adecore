@@ -1,6 +1,6 @@
 import { clipText, type ChatToolItem } from '@adecore/agent-contracts';
 import { isRecord } from '@adecore/utils/record';
-import type { ToolLook, ToolLookMatch } from '../../host/host';
+import type { ToolLook, ToolLookMatch, ToolRunCard } from '../../host/host';
 import type { CommandLookWord, LookRun } from './command-looks';
 import { toolResultText } from './tools';
 
@@ -202,4 +202,12 @@ export function matchToolLook(item: ChatToolItem, looks: readonly ToolLook[] | u
     cache.set(item, run);
 
     return run;
+}
+
+/* The card that draws a call as part of a run, or null for a call that is a line of its own. */
+export function runCardOf(item: ChatToolItem, looks: readonly ToolLook[] | undefined): ToolRunCard | null {
+    const run = matchToolLook(item, looks);
+    const card = run?.look.runCard;
+
+    return run === null || card === undefined || !card.takes(run.call.tool) ? null : card;
 }

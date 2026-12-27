@@ -172,6 +172,8 @@ export function turnIdOfRow(row: TimelineRow): string | null {
         case 'workflow':
         case 'todos':
             return row.tool.turnId;
+        case 'work-card':
+            return row.items[0]?.turnId ?? null;
         case 'work-group':
             return row.tools[0]?.turnId ?? null;
         case 'visual':

@@ -105,9 +105,27 @@ A call of `site_deploy` reads `Deploy Site deploy site=Website message="Ship it"
 - Every CLI's shape matches: `mcp__deploy__site_deploy`, `deploy/site_deploy`, a Grok `use_tool` call that names `deploy__site_deploy`, and an ACP call of an agent that marks no server, titled `deploy__site_deploy`, `deploy_site_deploy` or `deploy-site_deploy`. `mcpCallOf(item, servers)` reads the server, the tool and its arguments out of any of them, with the answer taken out of the envelope a CLI wraps it in.
 - A name that says its server wins over a title: `mcp__other__write` titled `deploy-site_deploy` is no call of `deploy`. The timeline tries the servers longest name first, so `mcp__deploy__site__push` goes to a server `deploy__site` before `deploy`. A title only counts on a generic ACP row (`Tool`, or a `Read` without a `file_path`).
 - `group`, `sentence` and `sent` work as they do for a `CommandLook`. `sent` gets the tool, its input, its state and its answer.
+- `runCard` draws a run of calls as one card of your own instead of a line for each, such as everything an agent did in one window. See [A run as one card](#a-run-as-one-card).
 - A shell line goes to `commandLooks` first. `lookRunOf(item, commandLooks, toolLooks)` returns what a row draws for either.
 - `describe` returns a `ToolLookMatch`, and `sent` gets a `ToolLookCall`. `mcpCallOf` returns the call read out of an item. A `Look` is either kind of look.
 - `sentMessageOf(item, commandLooks, toolLooks?)` returns the message a call sent as its look reads it, or `null`. `summarizeGroup(tools, commandLooks?, toolLooks?)` returns the sentence for a run of calls: "Read 4 files", "Ran 2 commands", or the `sentence` of a look all of them are runs of.
+
+### A run as one card
+
+`runCard` on a `ToolLook` replaces the lines of a run of calls with one component of yours, a `ToolRunCard`:
+
+```tsx
+const DEPLOY_CARD: ToolRunCard = {
+    takes: (tool) => tool.startsWith('site_'),
+    Card: ({ steps, latest, expanded, onToggle }) => (
+        <DeployCard calls={steps.filter((step) => step.kind === 'call')} live={latest} open={expanded} onToggle={onToggle} />
+    )
+};
+```
+
+A run ends at a reply, at a call the card does not take and at the end of its turn. A thought between two calls does not end it: it becomes a step of the card once the next call arrives, and until then it stands under the card. An answered request to run one of the calls gets no row. The card stays in sight when its turn folds, unless the thread leaves out its tool lines.
+
+`ToolRunCardProps` gives the `scopeId`, the `chatId` and the `steps`, each a `ToolRunStep`: a `call` with its tool, input, state and answer, or a `thought` with its text. `latest` is true for the last such run of the thread, for a card that shows what goes on right now. The thread keeps `expanded` for you, so the card stays open while it scrolls out of view.
 
 ## Reading width
 

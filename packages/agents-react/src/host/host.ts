@@ -425,6 +425,41 @@ export interface ToolLookCall {
     readonly output: string | null;
 }
 
+/* One step of a run a card draws: a call, or what the agent thought between two of them. */
+export type ToolRunStep =
+    | {
+          readonly kind: 'call';
+          readonly id: string;
+          /* The tool's name on its server, without the server. */
+          readonly tool: string;
+          readonly input: Readonly<Record<string, unknown>>;
+          readonly state: 'running' | 'done' | 'error';
+          /* What the tool answered, out of any envelope the CLI wraps it in. */
+          readonly output: string | null;
+          readonly createdAt: number;
+      }
+    | { readonly kind: 'thought'; readonly id: string; readonly text: string; readonly createdAt: number };
+
+/* What the card of a run gets. The thread keeps whether it is open, so it stays that way while its row is out of view. */
+export interface ToolRunCardProps {
+    scopeId: string;
+    chatId: string;
+    /* In the order they came; the first and the last are always calls. */
+    steps: readonly ToolRunStep[];
+    /* Whether no run of the thread with a card of its own came after this one. */
+    latest: boolean;
+    expanded: boolean;
+    onToggle(): void;
+}
+
+/* A run of calls drawn as one card instead of a line for each, such as everything an agent did in a window. */
+export interface ToolRunCard {
+    /* Whether the card draws calls of this tool; a run ends at a call it does not, at a reply and at the end of a turn, and not at a thought. */
+    takes(tool: string): boolean;
+    /* Drawn in the thread's column, and only while it is on screen. */
+    Card: ComponentType<ToolRunCardProps>;
+}
+
 /*
  * An MCP server the app recognizes in a thread and draws as a tool of its own. A call of one of its tools
  * matches whichever shape the CLI gives it: `mcp__<server>__<tool>`, `<server>/<tool>`, or a generic ACP
@@ -445,6 +480,8 @@ export interface ToolLook {
     useNames?(scopeId: string, chatId: string): (word: string, option: string | null) => CommandName | null;
     /* The message a call sent; null leaves it a tool line. Asked again as the call goes on. */
     sent?(call: ToolLookCall): CommandLookSent | null;
+    /* Draws a run of some of its calls as a card, which stays in sight once its turn folds; left out, every call is a line. */
+    runCard?: ToolRunCard;
 }
 
 /*

@@ -43,7 +43,7 @@ import {
     EARLIER_ROW
 } from '../logic/scrubber';
 import { createTimedRowKeeper, timedRowsOf, withTimedRows } from '../logic/thread-cards';
-import { createRowKeeper, createTimelineDeriver, findSubagentBranch } from '../logic/timeline';
+import { createRowKeeper, createTimelineDeriver, findSubagentBranch, latestCardOf } from '../logic/timeline';
 import {
     EMPTY_TARGET,
     readTimelineTarget,
@@ -387,6 +387,7 @@ export function Timeline({
         [keepTimedRows, cards, drawsVisuals, visuals, heldFrom]
     );
     const rows = useMemo(() => withTimedRows(threadRows, timed), [threadRows, timed]);
+    const latestCard = useMemo(() => latestCardOf(rows), [rows]);
 
     const welcomes = useHostWelcome(chatId);
 
@@ -1098,6 +1099,7 @@ export function Timeline({
                                                                     top={virtualRow.start}
                                                                     measure={measureElement}
                                                                     chatId={chatId}
+                                                                    latestCard={latestCard}
                                                                     flashNonce={flash !== null && flashedRow === row.id ? flash.nonce : null}
                                                                     bookmark={marks.get(row.id) ?? null}
                                                                     toggleGroup={groups.toggle}

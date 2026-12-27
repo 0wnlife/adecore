@@ -1,9 +1,9 @@
-import type { ChatSubagentItem, ChatToolItem, ModelSelection } from '@adecore/agent-contracts';
+import type { ChatApprovalItem, ChatSubagentItem, ChatThinkingItem, ChatToolItem, ModelSelection } from '@adecore/agent-contracts';
 import { abortedByMachine } from '@adecore/agent-contracts';
 import { formatElapsedShort, formatLocale } from '@adecore/ui/format';
 import i18next from 'i18next';
 import type { ChatThreadItem, ChatThreadTurn } from '../../chat-sink';
-import type { CommandLook, ToolLook } from '../../host/host';
+import type { CommandLook, ToolLook, ToolRunCard } from '../../host/host';
 import type { Look, SubagentBranch, TimelineRow } from '../../host/timeline-row';
 import { waitsOnTheHost } from '../../state/chats';
 import { lookKey, lookRunOf, sentMessageOf } from './command-looks';
@@ -13,6 +13,7 @@ import { sameItems } from './same-items';
 import { switchesSelection } from './selection-switch';
 import { todosOf } from './todos';
 import { toolEntry, toolSentenceKey } from './tool-catalog';
+import { runCardOf } from './tool-looks';
 import { hasFileChanges, isFileChange } from './tools';
 
 interface TimelineOptions {
@@ -35,7 +36,7 @@ interface TimelineOptions {
     locale?: string;
 }
 
-const TOOL_KINDS = new Set<TimelineRow['kind']>(['work', 'work-group', 'work-live']);
+const TOOL_KINDS = new Set<TimelineRow['kind']>(['work', 'work-group', 'work-live', 'work-card']);
 
 // A generated image is drawn as a tool call but reads as the turn's result, so it stays.
 function isToolLine(row: TimelineRow): boolean {
@@ -56,6 +57,7 @@ const BLOCK_KINDS = new Set<TimelineRow['kind']>([
     'report',
     'sent',
     'thinking',
+    'work-card',
     'changed-files',
     'todos',
     'compaction',
@@ -376,6 +378,31 @@ function flushTools(buffer: ChatToolItem[], rows: TimelineRow[], options: Timeli
     }
 }
 
+/*
+ * The run a card is gathering. A thought is held until the next call of the run says it lies between two, and
+ * stands under the card as a row of its own until then.
+ */
+interface CardRun {
+    card: ToolRunCard;
+    items: Array<ChatToolItem | ChatThinkingItem>;
+    thoughts: ChatThinkingItem[];
+}
+
+function flushCard(run: CardRun | null, rows: TimelineRow[], options: TimelineOptions, trace?: TurnTrace): null {
+    if (run === null) {
+        return null;
+    }
+
+    const id = `card-${run.items[0]!.id}`;
+    const expanded = options.expandedGroups.has(id);
+
+    trace?.groupStates.push({ id, expanded });
+    rows.push({ kind: 'work-card', id, card: run.card, items: run.items, expanded });
+    rows.push(...run.thoughts.map((item): TimelineRow => ({ kind: 'thinking', id: item.id, item })));
+
+    return null;
+}
+
 function isImageRow(row: TimelineRow): boolean {
     return (row.kind === 'work' || row.kind === 'work-live') && isImageGeneration(row.tool);
 }
@@ -419,6 +446,7 @@ function rowsForItems(
 ): TimelineRow[] {
     const rows: TimelineRow[] = [];
     const tools: ChatToolItem[] = [];
+    let run: CardRun | null = null;
 
     for (const item of items) {
         if (parentOf(item) !== null) {
@@ -427,12 +455,42 @@ function rowsForItems(
 
         if (item.kind === 'tool' && todosOf(item) !== null) {
             if (item.id === todos?.id) {
+                run = flushCard(run, rows, options, trace);
                 flushTools(tools, rows, options, trace);
                 rows.push(todos);
             }
 
             continue;
         }
+
+        const card = item.kind === 'tool' ? runCardOf(item, options.toolLooks) : null;
+
+        if (item.kind === 'tool' && card !== null) {
+            flushTools(tools, rows, options, trace);
+
+            if (run !== null && run.card !== card) {
+                run = flushCard(run, rows, options, trace);
+            }
+
+            run ??= { card, items: [], thoughts: [] };
+            run.items.push(...run.thoughts, item);
+            run.thoughts = [];
+
+            continue;
+        }
+
+        if (run !== null && item.kind === 'thinking') {
+            run.thoughts.push(item);
+
+            continue;
+        }
+
+        // An answered request to run one of its calls says nothing the card does not, and a turned down one shows there as failed.
+        if (run !== null && item.kind === 'approval' && approvesCard(item, run.card, items, options)) {
+            continue;
+        }
+
+        run = flushCard(run, rows, options, trace);
 
         const report = handbackReportOf(item);
         const sent = item.kind === 'tool' ? sentMessageOf(item, options.commandLooks, options.toolLooks) : null;
@@ -545,9 +603,22 @@ function rowsForItems(
         }
     }
 
+    flushCard(run, rows, options, trace);
     flushTools(tools, rows, options, trace);
 
     return rows;
+}
+
+/* The last run of a thread that a card draws, by the id of its row. */
+export function latestCardOf(rows: readonly TimelineRow[]): string | null {
+    return rows.findLast((row) => row.kind === 'work-card')?.id ?? null;
+}
+
+function approvesCard(approval: ChatApprovalItem, card: ToolRunCard, items: readonly ChatThreadItem[], options: TimelineOptions): boolean {
+    return (
+        approval.toolUseId !== null &&
+        items.some((item) => item.kind === 'tool' && item.toolUseId === approval.toolUseId && runCardOf(item, options.toolLooks) === card)
+    );
 }
 
 /* The card of a settled turn: the checkpoint diff when the host took one, else what the tool calls carry. */
@@ -805,6 +876,7 @@ function deriveSettledTurn(
         row.kind === 'compaction' ||
         row.kind === 'todos' ||
         row.kind === 'subagent' ||
+        (row.kind === 'work-card' && options.hideTools !== true) ||
         (row.kind === 'workflow' && row.tool.state === 'running');
 
     const hidden = work.filter((row) => !visible(row));
@@ -816,7 +888,12 @@ function deriveSettledTurn(
     if (hidden.length > 0) {
         const tools = rest.filter(
             (item): item is ChatToolItem =>
-                item.kind === 'tool' && parentOf(item) === null && handbackReportOf(item) === null && !isImageGeneration(item) && todosOf(item) === null
+                item.kind === 'tool' &&
+                parentOf(item) === null &&
+                handbackReportOf(item) === null &&
+                !isImageGeneration(item) &&
+                todosOf(item) === null &&
+                (options.hideTools === true || runCardOf(item, options.toolLooks) === null)
         );
 
         rows.push({

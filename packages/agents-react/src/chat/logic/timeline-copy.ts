@@ -93,6 +93,11 @@ export function messageTextOf(row: TimelineRow): string | null {
         case 'work-live':
         case 'workflow':
             return outputOf(row.tool);
+        case 'work-card': {
+            const outputs = row.items.flatMap((item) => (item.kind === 'tool' ? [outputOf(item)] : [])).filter((output) => output !== null);
+
+            return outputs.length > 0 ? outputs.join('\n\n') : null;
+        }
         case 'work-group': {
             const outputs = row.tools.map(outputOf).filter((output): output is string => output !== null);
 

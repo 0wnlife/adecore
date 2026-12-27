@@ -27,12 +27,15 @@ import {
 import { SubagentBranchRow } from './SubagentRow';
 import { TodosRow } from './TodosRow';
 import { VisualRow } from './VisualRow';
+import { WorkCardRow } from './WorkCardRow';
 import { WorkflowRow } from './WorkflowRow';
 import { ChangedFilesRow, TurnFoldRow, WorkGroupRow, WorkLiveRow, WorkRow, WorkingRow } from './WorkRows';
 
 export interface RowProps {
     row: TimelineRow;
     chatId: string;
+    /* The row of the last run a card draws, for a card that shows more while it is the latest. */
+    latestCard: string | null;
     toggleGroup(id: string): void;
     toggleTurn(id: string): void;
     toggleSubagent(id: string): void;
@@ -64,7 +67,7 @@ function TurnWorkingRow({ chatId, row }: { chatId: string; row: Extract<Timeline
 }
 
 /* One row of a thread, the chat's own or a subagent's read back, drawn the same way in both. */
-export function Row({ row, chatId, toggleGroup, toggleTurn, toggleSubagent, openSubagent, openConversation }: RowProps) {
+export function Row({ row, chatId, latestCard, toggleGroup, toggleTurn, toggleSubagent, openSubagent, openConversation }: RowProps) {
     switch (row.kind) {
         case 'user':
             return <UserRow chatId={chatId} item={row.item} />;
@@ -87,6 +90,17 @@ export function Row({ row, chatId, toggleGroup, toggleTurn, toggleSubagent, open
             return isImageGeneration(row.tool) ? <GeneratedImageRow chatId={chatId} tool={row.tool} /> : <WorkLiveRow chatId={chatId} tool={row.tool} />;
         case 'workflow':
             return <WorkflowRow chatId={chatId} tool={row.tool} workflow={row.workflow} onOpenAgent={openConversation} />;
+        case 'work-card':
+            return (
+                <WorkCardRow
+                    chatId={chatId}
+                    card={row.card}
+                    items={row.items}
+                    latest={row.id === latestCard}
+                    expanded={row.expanded}
+                    onToggle={() => toggleGroup(row.id)}
+                />
+            );
         case 'work-group':
             return <WorkGroupRow tools={row.tools} summary={row.summary} look={row.look} expanded={row.expanded} onToggle={() => toggleGroup(row.id)} />;
         case 'todos':
