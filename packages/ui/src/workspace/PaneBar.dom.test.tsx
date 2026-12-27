@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
 import i18next from 'i18next';
 import { act, useLayoutEffect, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -114,21 +114,49 @@ describe('PaneBar with tabs', () => {
 });
 
 describe('PaneBar that folds', () => {
-    const ACTIONS_WIDTH = 300;
+    /* Long enough for a bar that stands still to unfold. */
+    const REST_MS = 200;
     const original = globalThis.ResizeObserver;
-    const names = ['clientWidth', 'scrollWidth'] as const;
+    const names = ['clientWidth', 'scrollWidth', 'offsetWidth'] as const;
     let observers: Map<ResizeObserver, { observed: Set<Element>; report: () => void }>;
     let descriptors: Partial<Record<(typeof names)[number], PropertyDescriptor>>;
     let width: number;
+    /* What the actions take at their narrowest, in the bar and in the copy a folded bar keeps. */
+    let actionsWidth: number;
+    let copyWidth: number | null;
+
+    let trailingWidth: number;
+
+    const widthOf = (element: HTMLElement): number => {
+        if (element.hasAttribute('data-trailing')) {
+            return trailingWidth;
+        }
+
+        if (!element.hasAttribute('data-pane-fold') && !element.parentElement?.matches('[data-pane-fold][aria-hidden]')) {
+            return 0;
+        }
+
+        return element.hasAttribute('data-pane-fold') ? actionsWidth : (copyWidth ?? actionsWidth);
+    };
 
     beforeEach(() => {
+        jest.useFakeTimers();
         observers = new Map();
         width = 600;
+        actionsWidth = 300;
+        copyWidth = null;
+        trailingWidth = 0;
         descriptors = Object.fromEntries(names.map((name) => [name, Object.getOwnPropertyDescriptor(HTMLElement.prototype, name)]));
 
         Object.defineProperties(HTMLElement.prototype, {
             clientWidth: { configurable: true, get: () => width },
-            scrollWidth: { configurable: true, get: () => Math.max(width, ACTIONS_WIDTH) }
+            scrollWidth: { configurable: true, get: () => Math.max(width, actionsWidth + trailingWidth) },
+            offsetWidth: {
+                configurable: true,
+                get(this: HTMLElement) {
+                    return widthOf(this);
+                }
+            }
         });
 
         globalThis.ResizeObserver = class implements ResizeObserver {
@@ -151,6 +179,7 @@ describe('PaneBar that folds', () => {
     });
 
     afterEach(() => {
+        jest.useRealTimers();
         globalThis.ResizeObserver = original;
 
         for (const name of names) {
@@ -177,6 +206,14 @@ describe('PaneBar that folds', () => {
         });
     };
 
+    /* The actions got another width of their own, in a bar that kept its width. */
+    const resizeActions = async (next: number): Promise<void> => {
+        actionsWidth = next;
+        await resize(width);
+    };
+
+    const rest = (): Promise<void> => act(async () => void jest.advanceTimersByTime(REST_MS));
+
     const show = async (bar: ReactNode): Promise<void> => {
         if (root === null) {
             const host = document.createElement('div');
@@ -192,7 +229,7 @@ describe('PaneBar that folds', () => {
 
     const more = (): HTMLElement | null => document.querySelector('[aria-label="More"]');
 
-    const bar = (props: { container?: HTMLElement; menu?: ReactNode } = {}): ReactNode => (
+    const bar = (props: { container?: HTMLElement; menu?: ReactNode; trailing?: ReactNode } = {}): ReactNode => (
         <PaneBar title="Page" actions={<button type="button">Reload</button>} moreActionsLabel="More" {...props} />
     );
 
@@ -216,6 +253,59 @@ describe('PaneBar that folds', () => {
         await show(bar({ menu: 'Items' }));
         await resize(200);
         expect(more()).not.toBeNull();
+    });
+
+    test('unfolds once actions that were wide for a moment fit again, at the same width', async () => {
+        await show(bar());
+        await resizeActions(800);
+        expect(more()).not.toBeNull();
+
+        await rest();
+        expect(more()).not.toBeNull();
+
+        await resizeActions(300);
+        await rest();
+        expect(more()).toBeNull();
+    });
+
+    test('stays folded while its edge moves around the fold point, and unfolds there once it stands still', async () => {
+        await show(bar());
+        await resize(290);
+
+        for (const next of [302, 298, 305, 301]) {
+            await resize(next);
+            expect(more()).not.toBeNull();
+        }
+
+        await rest();
+        expect(more()).toBeNull();
+    });
+
+    test('unfolds once what stands after the actions gives them room', async () => {
+        trailingWidth = 400;
+        await show(bar({ trailing: <span data-trailing="" /> }));
+        expect(more()).not.toBeNull();
+
+        trailingWidth = 50;
+        await resize(width);
+        await rest();
+        expect(more()).toBeNull();
+    });
+
+    test('tries once, not without end, when the actions turn out wider in the bar than in the copy', async () => {
+        copyWidth = 100;
+        await show(bar());
+        await resize(200);
+        await rest();
+        expect(more()).not.toBeNull();
+
+        const folded = more();
+
+        for (let i = 0; i < 5; i++) {
+            await rest();
+        }
+
+        expect(more()).toBe(folded);
     });
 
     test('folds again with its popover closed', async () => {
