@@ -614,6 +614,8 @@ export function QueryConsole({
                             onExport={exportBase === undefined ? undefined : (format) => void exportResult(exportBase, format)}
                             exporting={exporting}
                             engine={engine}
+                            connection={connection}
+                            schema={activeSchema}
                             valuePanelOpen={panelOpen}
                             onValuePanelOpenChange={setPanelOpen}
                             keys={keys}

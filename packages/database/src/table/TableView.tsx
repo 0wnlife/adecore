@@ -20,7 +20,15 @@ import { ArrowDownWideNarrow, ArrowUpRight, CircleAlert, CircleCheck, CopyPlus, 
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { DatabaseNotice } from '../actions.ts';
-import { useDatabaseAction, useDatabaseClient, useDatabaseFiles, useDatabaseNotice, useDatabaseStorage } from '../client-context.ts';
+import {
+    gridSelectionAction,
+    useDatabaseAction,
+    useDatabaseClient,
+    useDatabaseFiles,
+    useDatabaseNotice,
+    useDatabaseSelectionAction,
+    useDatabaseStorage
+} from '../client-context.ts';
 import { DatabaseRequestError, type Connection } from '../client/types.ts';
 import { aggregateBlock, blockSize, type RangeBlock } from '../grid/aggregates.ts';
 import { DataGrid } from '../grid/DataGrid.tsx';
@@ -166,6 +174,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
     const onNotice = useDatabaseNotice();
     const files = useDatabaseFiles();
     const storage = useDatabaseStorage();
+    const selectionAction = useDatabaseSelectionAction();
     const { stored, remember } = useStoredLayout(storage, layoutStorageKey(connection.id, schema, table));
     const session = useMemo(() => client.session(connection), [client, connection]);
     const grid = useRef<HTMLDivElement>(null);
@@ -821,6 +830,13 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
                                 onFocusedCellChange={setFocus}
                                 onDeleteSelected={editable ? deleteSelected : undefined}
                                 sqlTarget={sqlTarget}
+                                selectionAction={gridSelectionAction(selectionAction, connection, {
+                                    kind: 'table',
+                                    schema,
+                                    table,
+                                    ...(applied.where === '' ? {} : { where: applied.where }),
+                                    ...(applied.orderBy === '' ? {} : { orderBy: applied.orderBy })
+                                })}
                                 queryMenu={queryMenu}
                                 menu={gridMenu}
                                 onDuplicateRows={editable ? cloneRows : undefined}

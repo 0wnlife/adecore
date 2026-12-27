@@ -7,6 +7,7 @@ import {
     isModHeld,
     Kbd,
     KEY_SHORTCUTS,
+    matchesShortcut,
     NO_LIST_SELECTION,
     ScrollArea,
     selectInList,
@@ -38,6 +39,7 @@ import { assignRef } from '../assign-ref.ts';
 import { useNumberNotation } from '../client-context.ts';
 import { type NumberNotation } from '../number-notation.ts';
 import type { EditValue, Value } from '../protocol/index.ts';
+import type { CopyFormat, GridSelection, SelectionAction } from '../selection-action.ts';
 import type { SqlTarget } from '../sql.ts';
 import { useDatabaseResources } from '../use-database-resources.ts';
 import { usePopupPress } from '../use-popup-press.ts';
@@ -49,7 +51,7 @@ import type { EditMove } from './CellEditor.tsx';
 import { captureLayout, restoreLayout, sameLayout, type GridLayout } from './column-layout.ts';
 import { NO_COLUMN_SELECTION, selectColumn, shownSelection, type ColumnSelection } from './column-selection.ts';
 import { displayOrder, hideColumn, pinnedCount, showAllColumns, togglePin, type ColumnView } from './column-view.ts';
-import { copyFormatsFor, formatCopy, type CopyFormat } from './copy-formats.ts';
+import { copyFormatsFor, formatCopy } from './copy-formats.ts';
 import { CopyAsMenu } from './CopyAsMenu.tsx';
 import { columnNotation, cellView, copyTextOf, isPreview, type CellView, type Shown } from './display.ts';
 import { draftOf, parseDraft } from './edit-value.ts';
@@ -101,6 +103,8 @@ export interface DataGridProps {
     onDeleteSelected?(): void;
     /* The table the rows come from, which "Copy as SQL INSERT" writes statements for. Without it that format is not offered. */
     sqlTarget?: SqlTarget;
+    /* Something the app does with the selected cells, drawn under Copy as. */
+    selectionAction?: SelectionAction<GridSelection>;
     /* Items that filter or sort by the cell under the pointer, drawn under Copy as. Not drawn for a row number. */
     queryMenu?(context: GridMenuContext): ReactNode;
     /* Items for the end of the context menu of a cell or a row number, after the grid's own. */
@@ -194,6 +198,7 @@ export function DataGrid({
     onFocusedCellChange,
     onDeleteSelected,
     sqlTarget,
+    selectionAction,
     queryMenu,
     menu,
     onDuplicateRows,
@@ -627,21 +632,34 @@ export function DataGrid({
         return whole.rows;
     };
 
+    const blockText = async ({ top, bottom, columns: picked }: RangeBlock, format: CopyFormat): Promise<string> =>
+        formatCopy(format, {
+            columns: picked.map((index) => ({ name: columns[index]!.name, kind: columns[index]!.kind })),
+            rows: await wholeCellsOf(top, bottom, picked),
+            target: sqlTarget
+        });
+
     const copyAs = async (format: CopyFormat): Promise<void> => {
-        if (block === null) {
-            return;
+        if (block !== null) {
+            await copyText(await blockText(block, format));
         }
+    };
 
-        const picked = block.columns;
-        const cells = await wholeCellsOf(block.top, block.bottom, picked);
+    const gridSelection: GridSelection | null =
+        block === null || selectionAction === undefined
+            ? null
+            : {
+                  columns: block.columns.map((index) => ({ name: columns[index]!.name, type: columns[index]!.type, kind: columns[index]!.kind })),
+                  rowCount: block.bottom - block.top + 1,
+                  text: (format, { maxRows = Infinity } = {}) => blockText({ ...block, bottom: Math.min(block.bottom, block.top + maxRows - 1) }, format)
+              };
 
-        await copyText(
-            formatCopy(format, {
-                columns: picked.map((index) => ({ name: columns[index]!.name, kind: columns[index]!.kind })),
-                rows: cells,
-                target: sqlTarget
-            })
-        );
+    const runSelectionAction = (): void => {
+        const cell = focusCell === null ? null : document.getElementById(cellId(focusCell.row, focusCell.column));
+
+        if (gridSelection !== null && scroller.current !== null) {
+            selectionAction?.run(gridSelection, cell ?? scroller.current);
+        }
     };
 
     const copyOne = async (row: number, column: number): Promise<void> => {
@@ -695,7 +713,23 @@ export function DataGrid({
     };
 
     const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
-        if (event.target !== event.currentTarget || event.altKey) {
+        if (event.target !== event.currentTarget) {
+            return;
+        }
+
+        if (
+            editing === null &&
+            gridSelection !== null &&
+            selectionAction?.shortcut !== undefined &&
+            matchesShortcut(selectionAction.shortcut, event.nativeEvent, isApplePlatform())
+        ) {
+            event.preventDefault();
+            runSelectionAction();
+
+            return;
+        }
+
+        if (event.altKey) {
             return;
         }
 
@@ -999,6 +1033,13 @@ export function DataGrid({
                             <Kbd shortcut={EDIT_SHORTCUTS.copy} />
                         </ContextMenu.Item>
                         <CopyAsMenu disabled={block === null} formats={copyFormatsFor(sqlTarget)} onCopy={(format) => void copyAs(format)} />
+                        {selectionAction !== undefined && gridSelection !== null && (
+                            <ContextMenu.Item onClick={runSelectionAction}>
+                                {selectionAction.icon !== undefined && <Icon icon={selectionAction.icon} size={14} />}
+                                {selectionAction.label(gridSelection)}
+                                {selectionAction.shortcut !== undefined && <Kbd shortcut={selectionAction.shortcut} />}
+                            </ContextMenu.Item>
+                        )}
                         {menuContext !== null && menuCell !== null && queryMenu !== undefined && (
                             <>
                                 <ContextMenu.Separator />

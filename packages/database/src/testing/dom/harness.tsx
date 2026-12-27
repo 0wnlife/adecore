@@ -1,7 +1,7 @@
 import { UIProvider, isApplePlatform } from '@adecore/ui';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import type { DatabaseAction, DatabaseFiles, DatabaseNotice } from '../../actions.ts';
+import type { DatabaseAction, DatabaseFiles, DatabaseNotice, DatabaseSelectionAction } from '../../actions.ts';
 import type { DatabaseStorage } from '../../actions.ts';
 import { createDatabaseClient } from '../../client/index.ts';
 import type { DatabaseClient, DatabaseTransport } from '../../client/types.ts';
@@ -65,6 +65,7 @@ export interface MountOptions {
     readonly notices?: DatabaseNotice[];
     readonly storage?: DatabaseStorage;
     readonly files?: DatabaseFiles;
+    readonly selectionAction?: DatabaseSelectionAction;
 }
 
 export interface Mounted {
@@ -94,7 +95,7 @@ export function memoryStorage(): DatabaseStorage & { readonly entries: Map<strin
 }
 
 /* Mounts a view the way an app does: inside `UIProvider` and `DatabaseProvider`, in a document that is part of the page so focus and portals behave. */
-export async function mount(node: ReactNode, { client, actions, notices, storage, files }: MountOptions = {}): Promise<Mounted> {
+export async function mount(node: ReactNode, { client, actions, notices, storage, files, selectionAction }: MountOptions = {}): Promise<Mounted> {
     const i18n = await createI18n();
     const container = document.createElement('div');
     document.body.append(container);
@@ -109,6 +110,7 @@ export async function mount(node: ReactNode, { client, actions, notices, storage
                     client={client}
                     storage={storage}
                     files={files}
+                    selectionAction={selectionAction}
                     onAction={actions === undefined ? undefined : (action) => actions.push(action)}
                     onNotice={notices === undefined ? undefined : (notice) => notices.push(notice)}
                 >

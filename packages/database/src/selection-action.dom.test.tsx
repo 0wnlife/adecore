@@ -1,0 +1,157 @@
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { shortcut } from '@adecore/ui';
+import type { DatabaseSelection, DatabaseSelectionAction } from './actions.ts';
+import type { Connection } from './client/types.ts';
+import { QueryConsole } from './console/QueryConsole.tsx';
+import { TableView } from './table/TableView.tsx';
+import {
+    byText,
+    click,
+    clientOver,
+    contextMenu,
+    find,
+    findAll,
+    focus,
+    MOD,
+    mount,
+    perform,
+    press,
+    recordTransport,
+    type,
+    waitFor,
+    type Mounted,
+    type RecordedTransport
+} from './testing/dom/harness.tsx';
+import { SHOP_PATH, shopDatabase } from './testing/dom/shop.ts';
+import { fakeDatabaseTransport } from './testing/index.ts';
+
+const connection: Connection = { id: 'one', name: 'Shop', config: { engine: 'sqlite', path: SHOP_PATH } };
+
+const COLUMNS = [
+    { name: 'id', type: 'INTEGER', kind: 'integer' as const },
+    { name: 'name', type: 'TEXT', kind: 'text' as const }
+];
+
+describe("the app's action on what is selected in a database view", () => {
+    let recorded: RecordedTransport;
+    let client: ReturnType<typeof clientOver>;
+    let mounted: Mounted | null;
+    let taken: { selection: DatabaseSelection; anchor: Element }[];
+
+    const action: DatabaseSelectionAction = {
+        label: (selection) => (selection.kind === 'rows' ? `Hand over ${selection.rowCount} rows` : 'Hand over the error'),
+        shortcut: shortcut('Mod+Alt+K'),
+        run: (selection, anchor) => taken.push({ selection, anchor })
+    };
+
+    beforeEach(() => {
+        taken = [];
+        mounted = null;
+        recorded = recordTransport(fakeDatabaseTransport({ databases: { [SHOP_PATH]: shopDatabase } }));
+        client = clientOver(recorded.transport);
+
+        recorded.respond('rows', () => ({
+            columns: COLUMNS,
+            rows: [
+                [1, 'Ada'],
+                [2, 'Grace, H.'],
+                [3, null]
+            ],
+            hasMore: false,
+            elapsedMs: 0
+        }));
+    });
+
+    afterEach(async () => {
+        await mounted?.unmount();
+        await client.dispose();
+    });
+
+    const showTable = async (selectionAction?: DatabaseSelectionAction): Promise<HTMLElement> => {
+        mounted = await mount(<TableView connection={connection} schema="main" table="customers" defaultWhere="id < 9" defaultOrderBy="id DESC" />, {
+            client,
+            selectionAction
+        });
+
+        await waitFor(() => expect(findAll('[role=gridcell]').length).toBeGreaterThan(0));
+        const grid = find('[role=grid]');
+        await focus(grid);
+
+        return grid;
+    };
+
+    test('takes the selected rows of a table with where they come from', async () => {
+        const grid = await showTable(action);
+        await press(grid, 'ArrowDown');
+        await press(grid, 'ArrowDown', { shiftKey: true });
+        await press(grid, 'ArrowRight', { shiftKey: true });
+        await contextMenu(findAll('[role=gridcell]')[0]!);
+        await click(byText('[role=menuitem]', /^Hand over 2 rows/));
+
+        expect(taken).toHaveLength(1);
+        const { selection } = taken[0]!;
+
+        expect(selection).toMatchObject({
+            kind: 'rows',
+            connection: { id: 'one', name: 'Shop' },
+            origin: { kind: 'table', schema: 'main', table: 'customers', where: 'id < 9' },
+            columns: COLUMNS,
+            rowCount: 2
+        });
+
+        if (selection.kind === 'rows') {
+            expect(await selection.text('csv')).toBe('id,name\r\n1,Ada\r\n2,"Grace, H."');
+            expect(await selection.text('csv', { maxRows: 1 })).toBe('id,name\r\n1,Ada');
+        }
+    });
+
+    test('runs from its shortcut on the selection, next to the focused cell', async () => {
+        const grid = await showTable(action);
+        await press(grid, 'ArrowDown');
+        await press(grid, 'k', { ...MOD, altKey: true, code: 'KeyK' });
+
+        expect(taken.map(({ selection }) => selection.kind === 'rows' && selection.rowCount)).toEqual([1]);
+        expect(taken[0]!.anchor.getAttribute('role')).toBe('gridcell');
+    });
+
+    test('is not offered without one', async () => {
+        await showTable();
+        await contextMenu(findAll('[role=gridcell]')[0]!);
+        expect(findAll('[role=menuitem]').some((item) => item.textContent!.startsWith('Hand over'))).toBe(false);
+    });
+
+    const run = async (sql: string): Promise<void> => {
+        mounted = await mount(<QueryConsole connection={connection} schema="main" />, { client, selectionAction: action });
+        const editor = find('textarea, [role=textbox]') as HTMLTextAreaElement;
+        await type(editor, sql);
+        await press(editor, 'Enter', MOD);
+    };
+
+    test('takes rows of a result with the statement they come from', async () => {
+        recorded.onExecute((sql) => [{ kind: 'rows', sql, columns: COLUMNS, rows: [[7, 'Lin']], hasMore: false, elapsedMs: 0 }]);
+        await run('SELECT * FROM customers');
+        await waitFor(() => expect(findAll('[role=gridcell]').length).toBeGreaterThan(0));
+        await focus(find('[role=grid]'));
+        await contextMenu(findAll('[role=gridcell]')[0]!);
+        await click(byText('[role=menuitem]', /^Hand over 1 rows/));
+
+        expect(taken[0]!.selection).toMatchObject({ kind: 'rows', origin: { kind: 'statement', sql: 'SELECT * FROM customers', schema: 'main' } });
+    });
+
+    test('takes the error of a statement together with its SQL', async () => {
+        recorded.onExecute((sql) => [{ kind: 'error', sql, error: { code: 'query-failed', message: 'no such table: nope', sqlState: '42P01' }, elapsedMs: 0 }]);
+        await run('SELECT * FROM nope');
+        await click(byText('button', 'Hand over the error'));
+
+        expect(taken[0]!.selection).toEqual({
+            kind: 'error',
+            connection,
+            schema: 'main',
+            sql: 'SELECT * FROM nope',
+            message: 'no such table: nope',
+            sqlState: '42P01'
+        });
+
+        await perform(() => {});
+    });
+});

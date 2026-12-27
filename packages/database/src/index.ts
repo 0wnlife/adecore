@@ -20,7 +20,16 @@ export {
     type TableRef
 } from './client/index.ts';
 
-export type { DatabaseAction, DatabaseFiles, DatabaseNotice, DatabaseStorage, ExplorerSelection } from './actions.ts';
+export type {
+    DatabaseAction,
+    DatabaseFiles,
+    DatabaseNotice,
+    DatabaseSelection,
+    DatabaseSelectionAction,
+    DatabaseStorage,
+    ExplorerSelection,
+    SelectionOrigin
+} from './actions.ts';
 export type { Cell, Value, ValueKind } from './protocol/index.ts';
 export type { SortDirection } from './sql.ts';
 
@@ -38,6 +47,7 @@ export type { GridLayout } from './grid/column-layout.ts';
 export type { NumberNotation } from './number-notation.ts';
 export type { GridSort } from './grid/sort.ts';
 export type { FocusedCell, GridColumn, GridMenuContext, GridRow, GridRowState } from './grid/types.ts';
+export type { CopyFormat, GridSelection, SelectionAction } from './selection-action.ts';
 export { QueryConsole, type QueryConsoleProps } from './console/QueryConsole.tsx';
 export type { QueryConsoleEditorHandle, QueryConsoleEditorProps, QueryConsoleRunScope } from './console/editor-slot.ts';
 export { runScopeOf } from './console/shortcuts.ts';

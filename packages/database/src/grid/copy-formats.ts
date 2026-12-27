@@ -1,8 +1,7 @@
 import type { ValueKind } from '../protocol/index.ts';
+import type { CopyFormat } from '../selection-action.ts';
 import { isNumericKind, qualifiedName, quoteIdentifier, sqlLiteral, type SqlTarget } from '../sql.ts';
 import { copyTextOf, type Shown } from './display.ts';
-
-export type CopyFormat = 'tsv' | 'csv' | 'json' | 'sql' | 'list';
 
 const COPY_FORMATS: readonly CopyFormat[] = ['tsv', 'csv', 'json', 'sql', 'list'];
 const PLAIN_FORMATS: readonly CopyFormat[] = ['tsv', 'csv', 'json'];
