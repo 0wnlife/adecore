@@ -25,7 +25,7 @@ export function forkTargets(providers: readonly ProviderInfo[]): ProviderInfo[] 
 export function conversationRefusal(source: Pick<ChatThreadInfo, 'provider' | 'agentSessionId'>, providers: readonly ProviderInfo[]): string | null {
     const own = providers.find((entry) => entry.kind === source.provider);
 
-    if (own === undefined || !canForkWith(own)) {
+    if (own === undefined || !own.installed || !canForkWith(own)) {
         return forkTargets(providers).length > 0 ? null : i18next.t('agent-chat:fork.refusal.cliCannotFork');
     }
 

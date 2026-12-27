@@ -104,6 +104,15 @@ describe('fork', () => {
         }
     });
 
+    test('a chat whose own provider is no longer installed goes on in another one, or not at all', () => {
+        const [claude] = host.providers as [ProviderInfo];
+        const gone = { ...claude, installed: false };
+        const other = { ...claude, kind: 'codex' } as ProviderInfo;
+
+        expect(forkRefusal(info(), items.t1, { loaded: true, providers: [gone] })).toBe('This agent cannot fork its conversation');
+        expect(forkRefusal(info({ agentSessionId: null }), items.t1, { loaded: true, providers: [gone, other] })).toBeNull();
+    });
+
     test('before the host named its CLIs, a settled turn is refused until it did, also of a CLI that forks', () => {
         expect(forkRefusal(info(), items.t1, { providers: [], loaded: false })).toBe('Wait for the agents to load');
         expect(forkRefusal(info(), items.t1, { ...host, loaded: false })).toBe('Wait for the agents to load');

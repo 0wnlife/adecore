@@ -7,6 +7,7 @@ import {
     EMPTY_DRAFT,
     flushDrafts,
     giveBackUnsent,
+    joinDrafts,
     joinDraftText,
     offerDraft,
     outgoingText,
@@ -124,6 +125,40 @@ describe('a queued message taken back to edit', () => {
         ).draft;
 
         expect(merged.referenceNames).toEqual({ 'view-a': 'Sketch' });
+    });
+
+    test('keeps the name a text still holds over one of a pick that was deleted', () => {
+        const old = { ...EMPTY_DRAFT, text: 'see #Old', references: ['view-a'], referenceNames: { 'view-a': 'Old' } };
+        const deleted = { ...EMPTY_DRAFT, text: 'more', references: ['view-a'], referenceNames: { 'view-a': 'New' } };
+
+        for (const [above, below] of [
+            [old, deleted],
+            [deleted, old]
+        ] as const) {
+            const { draft } = joinDrafts(above, below);
+            expect(draft.referenceNames).toEqual({ 'view-a': 'Old' });
+            expect(draft.text).toContain('#Old');
+        }
+    });
+
+    test('gives two names of one thing the same spelling, and its files stay in place', () => {
+        const a = { name: 'a.png', mime: 'image/png', data: 'aGVsbG8=' };
+        const above = { ...EMPTY_DRAFT, text: 'see #Old', references: ['view-a'], referenceNames: { 'view-a': 'Old' } };
+        const text = '#New name and [image]';
+
+        const below = {
+            ...EMPTY_DRAFT,
+            text,
+            attachments: [a],
+            imageRefs: [{ from: text.indexOf('['), to: text.length, key: uploadKey(a) }],
+            references: ['view-a'],
+            referenceNames: { 'view-a': 'New name' }
+        };
+
+        const { draft } = joinDrafts(above, below);
+        expect(draft.text).toBe('see #Old\n\n#Old and [image]');
+        expect(draft.referenceNames).toEqual({ 'view-a': 'Old' });
+        expect(draft.imageRefs!.map((ref) => draft.text.slice(ref.from, ref.to))).toEqual(['[image]']);
     });
 });
 

@@ -5,6 +5,7 @@ import { chatStorageAdapter, chatStorageKey, chatStorageLegacyKeys, createChatSt
 import { checkAttachmentLimits, uploadBytes } from './attachments';
 import { createComposerRegistry } from './composer-registry';
 import { restoredImageRefs, shiftImageRefs, storedImageRefs, toWire, validImageRefs, withLineFeeds, type ImageRef, type StoredImageRef } from './image-refs';
+import { chipRanges, presentReferences, type ReferenceToken } from './mentions';
 import { withQuote } from './quote';
 
 function storageKey(): string {
@@ -408,6 +409,50 @@ export function union(first: readonly string[], second: readonly string[]): stri
     return [...first, ...second.filter((entry) => !first.includes(entry))];
 }
 
+type Spelled = Pick<ChatDraft, 'text' | 'referenceNames'>;
+
+function spelledIn({ text, referenceNames = {} }: Spelled): string[] {
+    const tokens = Object.entries(referenceNames).map(([id, name]) => ({ id, name }));
+
+    return presentReferences(text, Object.keys(referenceNames), tokens);
+}
+
+/*
+ * What two drafts call what they point at, once they are one, which holds one name per id. A draft keeps
+ * the name of a pick a person deleted again, so the name that stands in a text goes first. Where both
+ * texts hold another name for the same thing, the one below takes over that of the one above.
+ */
+function spelledAlike(above: Spelled, below: ChatDraft): { below: Pick<ChatDraft, 'text' | 'imageRefs'>; names: Record<string, string> } {
+    const names = { ...below.referenceNames, ...above.referenceNames };
+    const usedAbove = new Set(spelledIn(above));
+    const other: ReferenceToken[] = [];
+
+    for (const id of spelledIn(below)) {
+        const name = below.referenceNames![id]!;
+
+        if (!usedAbove.has(id)) {
+            names[id] = name;
+        } else if (names[id] !== name) {
+            other.push({ id, name });
+        }
+    }
+
+    let { text, imageRefs } = below;
+    const tokens = Object.entries(below.referenceNames ?? {}).map(([id, name]) => ({ id, name }));
+
+    const renamed = chipRanges(text, [], [], [], tokens).filter((range) => range.kind === 'reference' && other.some(({ id }) => id === range.value));
+
+    // From the end, so the ranges before it stay where they are.
+    for (const { from, to, value } of renamed.reverse()) {
+        const token = `#${names[value]}`;
+        text = `${text.slice(0, from)}${token}${text.slice(to)}`;
+        const by = token.length - (to - from);
+        imageRefs = imageRefs?.map((ref) => (ref.from >= to ? { ...ref, from: ref.from + by, to: ref.to + by } : ref));
+    }
+
+    return { below: { text, imageRefs }, names };
+}
+
 /* The room in a draft that is spoken for by files still being read into it: they are not in it yet, and nothing else may take their place. */
 export interface ReservedRoom {
     count: number;
@@ -443,14 +488,13 @@ export function takeBackIntoDraft(
     }
 
     const alone = current.text.trim() === '';
-    const text = alone ? taken.text : joinDraftText(taken.text, current.text);
+    const { below, names } = spelledAlike(taken, current);
+    const text = alone ? taken.text : joinDraftText(taken.text, below.text);
     const attachments = [...taken.attachments, ...current.attachments];
-    // A box that was emptied keeps its names, and a newer one would no longer be in the text that comes back.
-    const names = { ...taken.referenceNames, ...(alone ? {} : current.referenceNames) };
 
     const imageRefs = validImageRefs(
         text,
-        [...(taken.imageRefs ?? []), ...(alone ? [] : shiftImageRefs(current.imageRefs ?? [], text.length - current.text.length))],
+        [...(taken.imageRefs ?? []), ...(alone ? [] : shiftImageRefs(below.imageRefs ?? [], text.length - below.text.length))],
         attachments
     );
 
