@@ -99,6 +99,8 @@ export interface DataGridProps {
     /* A header's menu picked a sort. The grid draws `rows` in the order given, so the handler orders them and passes `sorts` back. */
     onSortsChange?(sorts: readonly GridSort[]): void;
     onFocusedCellChange?(cell: FocusedCell | null): void;
+    /* A cell editor opened or closed. What is typed in it reaches `onCommit` only once it closes, and is lost when `editable` goes off first. */
+    onEditingChange?(editing: boolean): void;
     /* Delete or Backspace with rows selected. */
     onDeleteSelected?(): void;
     /* The table the rows come from, which "Copy as SQL INSERT" writes statements for. Without it that format is not offered. */
@@ -196,6 +198,7 @@ export function DataGrid({
     sorts,
     onSortsChange,
     onFocusedCellChange,
+    onEditingChange,
     onDeleteSelected,
     sqlTarget,
     selectionAction,
@@ -313,6 +316,15 @@ export function DataGrid({
     if (editing !== null && !editable) {
         setEditing(null);
     }
+
+    const isEditing = editing !== null;
+    const tellEditing = useStableCallback((now: boolean) => onEditingChange?.(now));
+
+    useEffect(() => {
+        tellEditing(isEditing);
+
+        return () => tellEditing(false);
+    }, [isEditing, tellEditing]);
 
     const headerId = (column: number): string => `${gridId}-h-${column}`;
 

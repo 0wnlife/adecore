@@ -17,7 +17,7 @@ import { formatNumber } from '@adecore/ui/format';
 import clsx from 'clsx';
 import type { TFunction } from 'i18next';
 import { ArrowDownWideNarrow, ArrowUpRight, CircleAlert, CircleCheck, CopyPlus, Download, Filter, FilterX, Trash2, Undo2 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { DatabaseNotice } from '../actions.ts';
 import {
@@ -56,7 +56,7 @@ import {
     type CommandColumn,
     type FilterChip
 } from './command-field.ts';
-import { findEditConflicts, type EditConflict } from './edit-conflicts.ts';
+import { findEditConflicts, isSettled, type EditConflict } from './edit-conflicts.ts';
 import { buildGridColumns, buildGridRows, cloneValues, parseRowKey } from './grid-rows.ts';
 import { importableColumns } from './import-mapping.ts';
 import { ImportDialog } from './ImportDialog.tsx';
@@ -186,6 +186,10 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
     const lifetime = useRef<AbortController | null>(null);
     const counter = useRef<AbortController | null>(null);
     const insertedBefore = useRef(0);
+    // Counts what throws the pending changes away, so a submit that is still checking them stops.
+    const discards = useRef(0);
+    // Text that is still being typed is in no pending change yet.
+    const typing = useRef({ grid: false, record: false });
     const engine = connection.config.engine;
 
     const [chips, setChips] = useState<Chip[]>(() =>
@@ -206,8 +210,8 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
     const [failure, setFailure] = useState<string | null>(null);
     const [outside, setOutside] = useState<OutsideChange | null>(null);
     const [updated, setUpdated] = useState<{ name: string; at: number } | null>(null);
-    // The rows a person still has to choose for, and the edits they were found in: another edit makes them old.
-    const [conflicts, setConflicts] = useState<{ rows: readonly EditConflict[]; pending: PendingChanges } | null>(null);
+    // The rows a person still has to choose for, those they chose for, and the edits they were found in: another edit makes them old.
+    const [conflicts, setConflicts] = useState<{ rows: readonly EditConflict[]; settled: readonly EditConflict[]; pending: PendingChanges } | null>(null);
     const [discard, setDiscard] = useState<{ reloads: boolean; run(): void } | null>(null);
     const [focus, setFocus] = useState<FocusedCell | null>(null);
     const [recordOpen, setRecordOpen] = useState(false);
@@ -324,7 +328,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
             return;
         }
 
-        if (isPendingEmpty(pending)) {
+        if (isPendingEmpty(pending) && !typing.current.grid && !typing.current.record) {
             setCounted(null);
             setOutside(null);
             setUpdated(change.by === undefined ? null : { name: change.by.name, at: Date.now() });
@@ -367,6 +371,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
     }, [pending.inserts.length]);
 
     const discardPending = (): void => {
+        discards.current++;
         setPending(emptyPending);
         setSelected(NO_KEYS);
     };
@@ -525,23 +530,27 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
         }
     };
 
-    const loadValue = useStableCallback(async (rowKey: string, column: number): Promise<Value | undefined> => {
-        const row = parseRowKey(rowKey);
-        const name = loaded?.columns[column]?.name;
-        const key = row.kind === 'loaded' && structure !== null && loaded !== null ? rowKeyOf(structure, loaded, row.index) : null;
+    // Tied to its page, since a selection the app holds on to names its rows by their place in the page it was made on.
+    const loadValue = useCallback(
+        async (rowKey: string, column: number): Promise<Value | undefined> => {
+            const row = parseRowKey(rowKey);
+            const name = loaded?.columns[column]?.name;
+            const key = row.kind === 'loaded' && structure !== null && loaded !== null ? rowKeyOf(structure, loaded, row.index) : null;
 
-        if (key === null || name === undefined) {
-            return undefined;
-        }
+            if (key === null || name === undefined) {
+                return undefined;
+            }
 
-        try {
-            return await session.cell(schema, table, key, name, { signal: lifetime.current?.signal });
-        } catch (error) {
-            setFailure(messageOf(error));
+            try {
+                return await session.cell(schema, table, key, name, { signal: lifetime.current?.signal });
+            } catch (error) {
+                setFailure(messageOf(error));
 
-            return undefined;
-        }
-    });
+                return undefined;
+            }
+        },
+        [loaded, structure, session, schema, table]
+    );
 
     const refsOf = (keys: Iterable<string>): RowSelectionRefs => {
         const loadedRows: number[] = [];
@@ -711,23 +720,30 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
         return t('table.conflict', { number: formatNumber(error.change + 1), row: describeKey(change.key) });
     };
 
-    /* `chosen` when a person said for each conflict which value stays. */
-    const submit = async (submitted: PendingChanges, chosen: boolean): Promise<void> => {
+    /* `settled` are the conflicts a person chose a value for. The check runs again after a choice, since more may have changed meanwhile. */
+    const submit = async (submitted: PendingChanges, settled: readonly EditConflict[]): Promise<void> => {
         if (structure === null || loaded === null) {
             return;
         }
 
         const changes = toRowChanges(structure, loaded, submitted);
+        const discardsBefore = discards.current;
         setSubmitting(true);
         setFailure(null);
         setConflicts(null);
 
         try {
-            if (outside !== null && !chosen) {
+            if (outside !== null) {
                 const found = await findEditConflicts(session, { schema, table, structure, loaded, pending: submitted }, { signal: lifetime.current?.signal });
 
-                if (found.length > 0) {
-                    setConflicts({ rows: found, pending: submitted });
+                if (discards.current !== discardsBefore) {
+                    return;
+                }
+
+                const open = found.filter((conflict) => !isSettled(conflict, settled));
+
+                if (open.length > 0) {
+                    setConflicts({ rows: open, settled, pending: submitted });
 
                     return;
                 }
@@ -755,13 +771,18 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
 
     /* Settles the first conflict; the last one sends what is left. */
     const settleConflict = (next: PendingChanges): void => {
-        const rest = conflicts?.rows.slice(1) ?? [];
+        if (conflicts === null) {
+            return;
+        }
+
+        const rest = conflicts.rows.slice(1);
+        const settled = [...conflicts.settled, conflicts.rows[0]!];
         setPending(next);
 
         if (rest.length > 0) {
-            setConflicts({ rows: rest, pending: next });
+            setConflicts({ rows: rest, settled, pending: next });
         } else {
-            void submit(next, true);
+            void submit(next, settled);
         }
     };
 
@@ -820,7 +841,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
                 onPageSizeChange={changePageSize}
                 onFirstPage={() => goToPage(0)}
                 onLastPage={() => void goToLast()}
-                onSubmit={() => void submit(pending, false)}
+                onSubmit={() => void submit(pending, [])}
                 onRevert={discardPending}
             />
             {notice !== null && (
@@ -869,6 +890,9 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
                                 loadValue={loadValue}
                                 onNotice={showNotice}
                                 onFocusedCellChange={followInGrid}
+                                onEditingChange={(editing) => {
+                                    typing.current.record = editing;
+                                }}
                                 onFollow={onAction === undefined ? undefined : follow}
                                 canFollow={(cell) => referenceAt(cell) !== null}
                                 onClose={() => setRecordOpen(false)}
@@ -895,6 +919,9 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
                                 sorts={sorts}
                                 onSortsChange={changeSorts}
                                 onFocusedCellChange={setFocus}
+                                onEditingChange={(editing) => {
+                                    typing.current.grid = editing;
+                                }}
                                 onDeleteSelected={editable ? deleteSelected : undefined}
                                 sqlTarget={sqlTarget}
                                 selectionAction={gridSelectionAction(selectionAction, connection, {

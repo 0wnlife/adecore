@@ -31,6 +31,7 @@ import { loadWholeCells, previewsNotice } from '../grid/whole-cells.ts';
 import type { NumberNotation } from '../number-notation.ts';
 import type { EditValue, Value } from '../protocol/index.ts';
 import { isNumericKind } from '../sql.ts';
+import { useStableCallback } from '../use-stable-callback.ts';
 import { ValueEditor } from '../value/ValueEditor.tsx';
 
 interface RecordViewProps {
@@ -49,6 +50,8 @@ interface RecordViewProps {
     /* Told when a copy holds a cut-off value. */
     onNotice?(notice: DatabaseNotice): void;
     onFocusedCellChange?(cell: FocusedCell): void;
+    /* A field started or stopped holding text that `onCommit` has not had. */
+    onEditingChange?(editing: boolean): void;
     onFollow?(cell: FocusedCell): void;
     canFollow?(cell: FocusedCell): boolean;
     onClose(): void;
@@ -107,6 +110,7 @@ export function RecordView({
     loadValue,
     onNotice,
     onFocusedCellChange,
+    onEditingChange,
     onFollow,
     canFollow,
     onClose,
@@ -135,6 +139,15 @@ export function RecordView({
     if (editing !== null && !editable) {
         setEditing(null);
     }
+
+    const isEditing = editing !== null && editing.draft !== editing.initial;
+    const tellEditing = useStableCallback((now: boolean) => onEditingChange?.(now));
+
+    useEffect(() => {
+        tellEditing(isEditing);
+
+        return () => tellEditing(false);
+    }, [isEditing, tellEditing]);
 
     const canEdit = (target: GridRow, column: number): boolean =>
         editable && target.locked !== true && target.state !== 'deleted' && columns[column]?.readOnly !== true;

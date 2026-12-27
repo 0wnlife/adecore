@@ -8,6 +8,7 @@ import {
     doubleClick,
     find,
     findAll,
+    focus,
     mount,
     perform,
     press,
@@ -31,6 +32,8 @@ describe('a table that changes outside the view', () => {
     let mounted: Mounted;
     /* Holds back every page that is asked for while it is set. */
     let held: Promise<void> | null = null;
+    /* The same for every cell that is read again. */
+    let heldCells: Promise<void> | null = null;
 
     const rowsChanged = (change: RowsChange = { ...here, by }): Promise<void> => perform(() => client.notifyRowsChange(change));
     const shapeChanged = (change: SchemaChange = { ...here, by }): Promise<void> => perform(() => client.notifySchemaChange(change));
@@ -55,6 +58,8 @@ describe('a table that changes outside the view', () => {
 
             if (request.method === 'rows') {
                 await held;
+            } else if (request.method === 'cell') {
+                await heldCells;
             }
 
             return answer;
@@ -65,6 +70,8 @@ describe('a table that changes outside the view', () => {
 
     afterEach(async () => {
         setSystemTime();
+        held = null;
+        heldCells = null;
         await mounted.unmount();
         await client.dispose();
     });
@@ -153,6 +160,29 @@ describe('a table that changes outside the view', () => {
         expect(page()).not.toContain('Order totals changed');
     });
 
+    test('keeps a cell that is being typed in when the shape changes', async () => {
+        await doubleClick(cellWith('Ada'));
+        await type(find('[role=grid] input, [role=grid] textarea') as HTMLInputElement, 'Ada L.');
+        const before = reads();
+        await shapeChanged();
+
+        expect((find('[role=grid] input, [role=grid] textarea') as HTMLInputElement).value).toBe('Ada L.');
+        expect(reads()).toBe(before);
+        expect(page()).toContain('Order totals changed this table.');
+    });
+
+    test('keeps a field of the record view that is being typed in when the shape changes', async () => {
+        await click(byLabel('Record view'));
+        const field = (): HTMLInputElement => find('[role=group][aria-label="Fields of customers"] input[aria-label="name"]') as HTMLInputElement;
+        await focus(field());
+        await type(field(), 'Ada L.');
+        const before = reads();
+        await shapeChanged();
+
+        expect(field().value).toBe('Ada L.');
+        expect(reads()).toBe(before);
+    });
+
     describe('with an edit in a cell somebody else changed too', () => {
         // What another session did to the first row while its page stood here.
         const theirs = (name: string): void => recorded.respond('cell', ({ key }) => ({ value: key.id === 1 ? name : 'Linus' }));
@@ -190,6 +220,49 @@ describe('a table that changes outside the view', () => {
             await click(byText('button', 'Keep mine'));
 
             await waitFor(() => expect(applied()[0]).toHaveLength(2));
+        });
+
+        test('asks about a row that changed after the first answer, and not again about the answered one', async () => {
+            await rowsChanged();
+            await submit();
+            await waitFor(() => expect(byText('button', 'Keep mine')).toBeDefined());
+
+            recorded.respond('cell', ({ key }) => ({ value: key.id === 1 ? 'Theirs' : 'Theirs too' }));
+            await rowsChanged();
+            await click(byText('button', 'Keep mine'));
+            await waitFor(() => expect(page()).toContain("Row id = 2 changed in the meantime: name = 'Theirs too'."));
+            expect(applied()).toEqual([]);
+
+            await click(byText('button', 'Use theirs'));
+            await waitFor(() => expect(applied()).toEqual([[{ kind: 'update', key: { id: 1 }, values: { name: 'Mine' } }]]));
+        });
+
+        test('asks again about a row that changed once more after the answer', async () => {
+            await rowsChanged();
+            await submit();
+            await waitFor(() => expect(byText('button', 'Keep mine')).toBeDefined());
+
+            theirs('Theirs again');
+            await click(byText('button', 'Keep mine'));
+            await waitFor(() => expect(page()).toContain("Row id = 1 changed in the meantime: name = 'Theirs again'."));
+            expect(applied()).toEqual([]);
+        });
+
+        test('saves nothing once the edits are discarded while the cells are read again', async () => {
+            let release = (): void => undefined;
+            heldCells = new Promise((resolve) => (release = resolve));
+            theirs('Ada');
+            await rowsChanged();
+            await submit();
+            const before = reads();
+            await click(byText('button', 'Reload'));
+            await click(byText('[role=dialog] button', 'Discard and reload'));
+            heldCells = null;
+            await perform(release);
+
+            await waitFor(() => expect(reads()).toBeGreaterThan(before));
+            await waitFor(() => expect(cellWith('Ada')).toBeDefined());
+            expect(applied()).toEqual([]);
         });
 
         test('reads no cell again when nobody said the table changed', async () => {

@@ -10,6 +10,19 @@ export interface EditConflict {
     readonly theirs: Readonly<Record<string, Value>>;
 }
 
+/* Whether a person already chose about this row while the server held these values, so a value that changed once more is asked about again. */
+export function isSettled(conflict: EditConflict, settled: readonly EditConflict[]): boolean {
+    return settled.some(
+        (chosen) =>
+            chosen.row === conflict.row &&
+            Object.entries(conflict.theirs).every(([column, value]) => {
+                const seen = chosen.theirs[column];
+
+                return seen !== undefined && valuesEqual(seen, value);
+            })
+    );
+}
+
 interface EditedPage {
     readonly schema: string;
     readonly table: string;

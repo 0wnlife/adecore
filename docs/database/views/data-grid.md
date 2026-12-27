@@ -45,6 +45,7 @@ const sorted = sortRows(rows, sorts);
 | `sorts`               | `readonly GridSort[]`                      |         | The sorted columns by name, in order.                                                 |
 | `onSortsChange`       | `(sorts: readonly GridSort[]) => void`     |         | Makes the headers sort.                                                               |
 | `onFocusedCellChange` | `(cell: FocusedCell \| null) => void`      |         | The cell that holds the focus changed, or lost it.                                    |
+| `onEditingChange` | `(editing: boolean) => void` | | A cell editor opened or closed. What is typed in it is lost when `editable` goes off first. |
 | `menu`                | `(context: GridMenuContext) => ReactNode`  |         | Items for the end of the context menu of a cell or a row number.                      |
 | `selectionAction`     | `SelectionAction<GridSelection>`           |         | An item of the app's own under Copy as, for the selected cells.                       |
 | `initialLayout`       | `GridLayout`                               |         | The widths, hidden columns and pins to start from, by column name.                    |

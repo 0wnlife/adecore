@@ -5,6 +5,7 @@ import type { Connection } from './client/types.ts';
 import { QueryConsole } from './console/QueryConsole.tsx';
 import { TableView } from './table/TableView.tsx';
 import {
+    byLabel,
     byText,
     click,
     clientOver,
@@ -103,6 +104,31 @@ describe("the app's action on what is selected in a database view", () => {
             expect(await selection.text('csv')).toBe('id,name\r\n1,Ada\r\n2,"Grace, H."');
             expect(await selection.text('csv', { maxRows: 1 })).toBe('id,name\r\n1,Ada');
         }
+    });
+
+    test('reads a value that was cut off from the row it was selected on, also after the page changed', async () => {
+        const shown = (id: number) => ({
+            columns: [
+                { name: 'id', type: 'INTEGER', kind: 'integer' as const },
+                { name: 'name', type: 'TEXT', kind: 'text' as const }
+            ],
+            rows: [[id, { kind: 'longText' as const, preview: 'Customer', length: 5000 }]],
+            hasMore: false,
+            elapsedMs: 0
+        });
+        recorded.respond('rows', () => shown(1));
+        recorded.respond('cell', ({ key }) => ({ value: `Customer ${String(key.id)}` }));
+        const grid = await showTable(action);
+        await press(grid, 'ArrowDown');
+        await press(grid, 'ArrowRight', { shiftKey: true });
+        await press(grid, 'k', { ...MOD, altKey: true, code: 'KeyK' });
+
+        recorded.respond('rows', () => shown(2));
+        await click(byLabel('Refresh'));
+        await waitFor(() => expect(findAll('[role=gridcell]')[0]!.textContent).toBe('2'));
+
+        const { selection } = taken[0]!;
+        expect(selection.kind === 'rows' && (await selection.text('csv'))).toBe('id,name\r\n1,Customer 1');
     });
 
     test('runs from its shortcut on the selection, next to the focused cell', async () => {
