@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { RuntimeMode } from '@adecore/agent-contracts';
@@ -50,6 +50,7 @@ interface RigOptions {
     rounds?: ToolRounds;
     key?: string;
     hostTools?: ApiHostTools;
+    projectConfig?: boolean;
 }
 
 interface Body {
@@ -122,7 +123,8 @@ async function rig(responses: Array<() => Response>, options: RigOptions = {}) {
         resume: options.resume ?? null,
         generation: 1,
         instructions: 'Be brief.',
-        resumeNote: null
+        resumeNote: null,
+        ...(options.projectConfig === undefined ? {} : { projectConfig: options.projectConfig })
     };
 
     const backend = new ChatCompletionsBackend(launch, { onEvent: log.push }, spec, executeTool);
@@ -535,5 +537,73 @@ describe('the tools of the host', () => {
 
         const answers = chat.bodies.slice(1, 4).map((body) => body.messages.at(-1)?.content);
         expect(answers).toEqual(['Invalid or unsupported tool arguments.', 'Invalid or unsupported tool arguments.', 'Tool failed: the server went away']);
+    });
+});
+
+describe('the instructions of the project', () => {
+    /* The system prompt of the first request, in a folder with these files. */
+    async function promptIn(files: Record<string, string>, options: RigOptions = {}, links: Record<string, string> = {}): Promise<string> {
+        const directory = await mkdtemp(join(tmpdir(), 'chat-completions-'));
+        folders.push(directory);
+        await Promise.all(Object.entries(files).map(([name, text]) => writeFile(join(directory, name), text)));
+        await Promise.all(Object.entries(links).map(([name, target]) => symlink(target, join(directory, name))));
+
+        const chat = await rig([() => reply('Done.')], { ...options, directory });
+        await chat.backend.start();
+        chat.backend.sendTurn(turn);
+        await chat.until(isDone);
+
+        return chat.bodies[0]!.messages[0]!.content;
+    }
+
+    test('come from AGENTS.md, and from CLAUDE.md only without one', async () => {
+        const both = await promptIn({ 'AGENTS.md': 'Use tabs.', 'CLAUDE.md': 'Use spaces.' });
+        expect(both).toStartWith('Be brief.');
+        expect(both).toContain('AGENTS.md');
+        expect(both).toContain('Use tabs.');
+        expect(both).not.toContain('Use spaces.');
+
+        expect(await promptIn({ 'CLAUDE.md': 'Use spaces.' })).toContain('Use spaces.');
+        expect(await promptIn({ 'AGENTS.md': ' \n', 'CLAUDE.md': 'Use spaces.' })).toContain('Use spaces.');
+        expect(await promptIn({ 'README.md': 'Read me.' })).not.toContain('Read me.');
+    });
+
+    test('are the ones the chat started with, so the prompt cache holds', async () => {
+        const chat = await rig([() => reply('One.'), () => reply('Two.')]);
+        await writeFile(join(chat.directory, 'AGENTS.md'), 'Use tabs.');
+        await chat.backend.start();
+        chat.backend.sendTurn(turn);
+        await chat.until(isDone);
+        await writeFile(join(chat.directory, 'AGENTS.md'), 'Use spaces.');
+        const seen = chat.events.length;
+        chat.backend.sendTurn(turn);
+        await chat.until((event) => isDone(event) && chat.events.indexOf(event, seen) >= seen);
+
+        expect(chat.bodies[1]!.messages[0]).toEqual(chat.bodies[0]!.messages[0]!);
+        expect(chat.bodies[1]!.messages[0]!.content).toContain('Use tabs.');
+    });
+
+    test('stop at 32 KiB on a whole character, and say where the rest is', async () => {
+        const prompt = await promptIn({ 'AGENTS.md': `x${'é'.repeat(20_000)}THE END` });
+
+        expect(prompt).toContain('é'.repeat(16_383));
+        expect(prompt).not.toContain('é'.repeat(16_384));
+        expect(prompt).not.toContain('\uFFFD');
+        expect(prompt).not.toContain('THE END');
+        expect(prompt).toContain('Read the rest of AGENTS.md with read_file.');
+    });
+
+    test('stay out of a folder the host does not trust', async () => {
+        expect(await promptIn({ 'AGENTS.md': 'Use tabs.' }, { projectConfig: false })).not.toContain('Use tabs.');
+    });
+
+    test('follow a link inside the folder, never one that leaves it or leads to a hidden file', async () => {
+        const outside = await mkdtemp(join(tmpdir(), 'chat-completions-'));
+        folders.push(outside);
+        await writeFile(join(outside, 'notes.md'), 'From outside.');
+
+        expect(await promptIn({ 'CLAUDE.md': 'Use spaces.' }, {}, { 'AGENTS.md': 'CLAUDE.md' })).toContain('Use spaces.');
+        expect(await promptIn({}, {}, { 'AGENTS.md': join(outside, 'notes.md') })).not.toContain('From outside.');
+        expect(await promptIn({ '.env': 'TOKEN=1' }, {}, { 'AGENTS.md': '.env' })).not.toContain('TOKEN=1');
     });
 });

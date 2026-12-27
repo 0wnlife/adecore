@@ -27,7 +27,7 @@ const BUILD_OUTPUT = new Set([
     'coverage'
 ]);
 
-function permittedName(name: string): boolean {
+export function permittedName(name: string): boolean {
     return (!name.startsWith('.') || VISIBLE_DOTFILES.has(name)) && !PROTECTED_NAMES.test(name);
 }
 

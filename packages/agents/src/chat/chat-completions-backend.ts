@@ -18,6 +18,7 @@ import {
 } from './api-chat.ts';
 import { apiEffectiveMode, executeApiTool, type ExecuteApiTool } from './api-tools.ts';
 import { readChatCompletionsStream, type ChatCompletionsAnswer, type ChatCompletionsTokens } from './chat-completions-stream.ts';
+import { readProjectInstructions } from './project-instructions.ts';
 
 const MessageSchema = z.object({
     role: z.enum(['user', 'assistant', 'tool']),
@@ -142,6 +143,7 @@ export class ChatCompletionsBackend implements ChatBackend {
     private controller: AbortController | null = null;
     private work: Promise<void> | null = null;
     private messages: Message[] = [];
+    private projectInstructions: string | null = null;
     private readonly sessionId: string;
     private readonly path: string;
     private readonly launch: BackendLaunch;
@@ -197,6 +199,8 @@ export class ChatCompletionsBackend implements ChatBackend {
             this.repairPendingTools();
         }
 
+        // Read once: a system prompt that changes under a running chat costs its prompt cache.
+        this.projectInstructions = this.launch.projectConfig === false ? null : await readProjectInstructions(this.launch.cwd);
         this.opened = true;
 
         this.host.onEvent({
@@ -318,7 +322,7 @@ export class ChatCompletionsBackend implements ChatBackend {
                 stream: true,
                 // The API sends the counts of a streamed request only when asked, and both the context meter and a usage log read them.
                 stream_options: { include_usage: true },
-                messages: [{ role: 'system', content: apiInstructions(this.launch) }, ...this.messages],
+                messages: [{ role: 'system', content: apiInstructions(this.launch, this.projectInstructions) }, ...this.messages],
                 ...(this.spec.supportsTools(model) ? { tools: (await this.tools.definitions()).map((tool) => ({ type: 'function', function: tool })) } : {})
             })
         });
