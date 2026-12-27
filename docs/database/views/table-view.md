@@ -37,7 +37,7 @@ A cell's menu has Filter on (`column = value`, or `IS NULL`), Exclude and Sort b
 
 ## Paging and counting
 
-The status bar shows the rows on the page, the total and the read time. Until counted, the total is a lower bound such as `of 501+`. Click it to count matching rows with `count`, which can be slow on a big table; a new filter cancels it. First page and Last page are in the More menu, and Last page counts first when needed. It asks about the edits made while it counts. A page of wide rows can hold fewer rows than the page size; Next page continues after the last row shown.
+The status bar shows the rows on the page, the total and the read time. Until counted, the total is a lower bound such as `of 501+`. Click it to count matching rows with `count`, which can be slow on a big table; a new filter cancels it. First page and Last page are in the More menu, and Last page counts first when needed. It asks about the edits made while it counts, and stays on the page when the table changed meanwhile. A page of wide rows can hold fewer rows than the page size; Next page continues after the last row shown.
 
 ## Selecting and copying
 
@@ -78,7 +78,7 @@ The app tells the client about [changes from outside](/database/api/client#chang
 
 Reload asks before it drops edits. The rows and the structure load as one page. When that fails, the old page stays readable with Try again above it, and takes no edits until a new page is there. A change of another table is ignored.
 
-Submit works on while the banner is up. It first reads the edited cells again. If one holds another value than the page showed, nothing is saved, and a banner shows that value with Use theirs and Keep mine, one row at a time. After the last choice the view reads the cells once more and submits what is left. For a cell the page only has a preview of, the view compares with the whole value the edit started from. An edit that never read that value, such as a paste or NULL, always asks. A row marked for deletion is not compared. Without an announced change, Submit writes the edited cells without this check.
+Submit works on while the banner is up. It first reads the edited cells again. If one holds another value than the page showed, nothing is saved, and a banner shows that value with Use theirs and Keep mine, one row at a time. When a value is too long for the banner, Compare shows both in full from where they part. After the last choice the view reads the cells once more and submits what is left. For a cell the page only has a preview of, the view compares with the whole value the edit started from. An edit that never read that value, such as a paste or NULL, always asks. A row marked for deletion is not compared. Without an announced change, Submit writes the edited cells without this check.
 
 The view finds rows by the row key: the primary key, else the first unique index over non-null columns. Generated columns are read only.
 

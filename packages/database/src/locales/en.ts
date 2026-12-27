@@ -289,7 +289,11 @@ export default {
             updated: 'Updated by {{name}}, {{time}}',
             conflict: 'Nothing was saved. Row {{row}} changed in the meantime: {{values}}.',
             useTheirs: 'Use theirs',
-            keepMine: 'Keep mine'
+            keepMine: 'Keep mine',
+            compare: 'Compare',
+            compareTitle: 'Row {{row}}',
+            theirs: 'Theirs',
+            mine: 'Mine'
         },
         reload: 'Reload',
         conflict: 'Change {{number}} ({{row}}) did not match exactly one row. Nothing was saved. Refresh and try again.',

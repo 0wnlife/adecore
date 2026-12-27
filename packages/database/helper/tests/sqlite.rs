@@ -931,6 +931,13 @@ async fn sqlite_exports_a_table_with_a_generated_column() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn sqlite_checks_every_target_before_a_row_moves() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut client = Client::new();
+    scenarios::checks_every_target_before_a_row_moves(&mut scenario_db(&mut client, &directory).await).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn sqlite_stops_an_apply_between_statements() {
     let directory = tempfile::tempdir().unwrap();
     let mut client = Client::new();

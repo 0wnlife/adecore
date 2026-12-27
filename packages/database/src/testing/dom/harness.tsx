@@ -148,9 +148,9 @@ async function flush(): Promise<void> {
     }
 }
 
-export function perform(change: () => void): Promise<void> {
+export function perform(change: () => unknown): Promise<void> {
     return act(async () => {
-        change();
+        await change();
         await flush();
     });
 }

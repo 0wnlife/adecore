@@ -491,6 +491,54 @@ pub fn plan_apply(dialect: Dialect, structure: &TableStructure, changes: &[RowCh
     Ok(planned)
 }
 
+/// A count of the rows a change names, and which change it belongs to.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TargetCheck {
+    pub change: usize,
+    pub sql: String,
+    pub params: Vec<Param>,
+}
+
+/// What to check before the first statement runs when a change moves a row to another key. A row that is gone would
+/// otherwise go unnoticed: the moved row may stand under its key by the time a later change runs, and takes that change.
+pub fn plan_target_checks(dialect: Dialect, structure: &TableStructure, changes: &[RowChange]) -> Result<Vec<TargetCheck>> {
+    let row_key = structure.row_key.as_deref().unwrap_or_default();
+
+    let moves_a_row = changes
+        .iter()
+        .any(|change| matches!(change, RowChange::Update { values, .. } if row_key.iter().any(|column| values.contains_key(column))));
+
+    if !moves_a_row {
+        return Ok(Vec::new());
+    }
+
+    let table = dialect.qualified(&structure.schema, &structure.name);
+
+    // The rows stay locked until the changes are in. SQLite has one writer, and a write on an old snapshot fails there.
+    let lock = match dialect {
+        Dialect::Sqlite => "",
+        Dialect::Mysql => " FOR UPDATE",
+    };
+
+    changes
+        .iter()
+        .enumerate()
+        .filter_map(|(index, change)| match change {
+            RowChange::Update { key, .. } | RowChange::Delete { key } => Some((index, key)),
+            RowChange::Insert { .. } => None,
+        })
+        .map(|(change, key)| {
+            let (condition, params) = key_condition(dialect, key)?;
+
+            Ok(TargetCheck {
+                change,
+                sql: format!("SELECT COUNT(*) FROM {table} WHERE {condition}{lock}"),
+                params,
+            })
+        })
+        .collect()
+}
+
 /// Orders tables by name without regard to case, and by case where only that differs.
 pub fn sort_tables(tables: &mut [TableInfo]) {
     tables.sort_by(|left, right| {

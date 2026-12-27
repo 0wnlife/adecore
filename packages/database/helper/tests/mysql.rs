@@ -1223,6 +1223,16 @@ async fn mysql_exports_a_table_with_a_generated_column() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn mysql_checks_every_target_before_a_row_moves() {
+    let Some(mut sandbox) = Sandbox::new("scenario_moved_rows").await else {
+        return;
+    };
+
+    scenarios::checks_every_target_before_a_row_moves(&mut sandbox.db()).await;
+    sandbox.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn mysql_stops_an_apply_between_statements() {
     let Some(mut sandbox) = Sandbox::new("scenario_stopped_apply").await else {
         return;

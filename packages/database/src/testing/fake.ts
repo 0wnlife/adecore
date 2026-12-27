@@ -274,6 +274,25 @@ function applyChanges(table: Table, changes: DatabaseParams<'apply'>['changes'])
     const key = rowKeyOf(table);
     const draft = { ...table, rows: table.rows.map((row) => [...row]) };
 
+    const targetOf = (change: Exclude<(typeof changes)[number], { kind: 'insert' }>, position: number): Value[] => {
+        if (key === null) {
+            throw new FakeError('no-row-key', 'The table has no primary key or unique key to pick a row with.');
+        }
+
+        const found = draft.rows.filter((row) => matches(table, row, change.key));
+
+        if (found.length !== 1) {
+            throw new FakeError('conflict', `The ${change.kind} matched ${found.length === 0 ? 'no row' : 'more than one row'}.`, undefined, position);
+        }
+
+        return found[0]!;
+    };
+
+    // Like the helper, every row is looked up first once one of them moves to another key.
+    if (changes.some((change) => change.kind === 'update' && key?.some((name) => Object.hasOwn(change.values, name)))) {
+        changes.forEach((change, position) => change.kind !== 'insert' && targetOf(change, position));
+    }
+
     changes.forEach((change, position) => {
         if (change.kind === 'insert') {
             for (const name of Object.keys(change.values)) {
@@ -300,17 +319,7 @@ function applyChanges(table: Table, changes: DatabaseParams<'apply'>['changes'])
             return;
         }
 
-        if (key === null) {
-            throw new FakeError('no-row-key', 'The table has no primary key or unique key to pick a row with.');
-        }
-
-        const found = draft.rows.filter((row) => matches(table, row, change.key));
-
-        if (found.length !== 1) {
-            throw new FakeError('conflict', `The ${change.kind} matched ${found.length === 0 ? 'no row' : 'more than one row'}.`, undefined, position);
-        }
-
-        const row = found[0]!;
+        const row = targetOf(change, position);
 
         if (change.kind === 'delete') {
             draft.rows.splice(draft.rows.indexOf(row), 1);

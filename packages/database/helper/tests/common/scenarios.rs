@@ -542,6 +542,39 @@ pub async fn stops_an_apply_between_statements(db: &mut Db<'_>) {
     engine.close().await;
 }
 
+/// A row moved to the key of one that is gone would take the change meant for that row.
+pub async fn checks_every_target_before_a_row_moves(db: &mut Db<'_>) {
+    db.script("CREATE TABLE moved (id INT PRIMARY KEY, name VARCHAR(20)); INSERT INTO moved VALUES (10, 'Ada'), (30, 'Kim')")
+        .await;
+
+    let to = |from: i64, id: i64| json!({ "kind": "update", "key": { "id": from }, "values": { "id": id } });
+
+    for change in [
+        json!({ "kind": "update", "key": { "id": 20 }, "values": { "name": "Zoe" } }),
+        json!({ "kind": "delete", "key": { "id": 20 } }),
+    ] {
+        let error = db.error("apply", json!({ "table": "moved", "changes": [to(10, 20), change] })).await;
+
+        assert_eq!(error["code"], "conflict", "{error}");
+        assert_eq!(error["change"], 1);
+
+        let rows = db.ok("rows", json!({ "table": "moved", "orderBy": "id", "offset": 0, "limit": 10 })).await;
+
+        assert_eq!(rows["rows"], json!([[10, "Ada"], [30, "Kim"]]));
+    }
+
+    // A key that another change of the same batch frees up is no conflict.
+    db.ok(
+        "apply",
+        json!({ "table": "moved", "changes": [to(30, 40), to(10, 30), { "kind": "insert", "values": { "id": 10, "name": "New" } }] }),
+    )
+    .await;
+
+    let rows = db.ok("rows", json!({ "table": "moved", "orderBy": "id", "offset": 0, "limit": 10 })).await;
+
+    assert_eq!(rows["rows"], json!([[10, "New"], [30, "Ada"], [40, "Kim"]]));
+}
+
 pub async fn export_failures_leave_nothing_behind(db: &mut Db<'_>, directory: &Path) {
     seed_export(db).await;
 

@@ -17,9 +17,9 @@ use crate::protocol::*;
 use crate::quoting::{Dialect, mysql_string_literal};
 use crate::splitter::{escapes_read_only, split_statements};
 use crate::sql::{
-    DEFAULT_EXECUTE_CELL_LIMIT, DEFAULT_EXECUTE_LIMIT, Paging, Param, PlannedStatement, bare_condition, cell_sql, conflict, count_sql, export_query,
-    foreign_key_action, fragment, page_sql, paging, paging_with, pick_row_key, plan_apply, resolve_cell_limit, resolve_limit, resolve_max_bytes, rows_sql,
-    single_statement, sort_tables, table_kind,
+    DEFAULT_EXECUTE_CELL_LIMIT, DEFAULT_EXECUTE_LIMIT, Paging, Param, PlannedStatement, TargetCheck, bare_condition, cell_sql, conflict, count_sql,
+    export_query, foreign_key_action, fragment, page_sql, paging, paging_with, pick_row_key, plan_apply, plan_target_checks, resolve_cell_limit, resolve_limit,
+    resolve_max_bytes, rows_sql, single_statement, sort_tables, table_kind,
 };
 use crate::tunnel::Tunnel as LocalTunnel;
 
@@ -1041,15 +1041,29 @@ impl MysqlEngine {
 
         let structure = self.structure(params.schema.clone(), params.table.clone()).await?;
         let planned = plan_apply(DIALECT, &structure, &params.changes)?;
+        let checks = plan_target_checks(DIALECT, &structure, &params.changes)?;
 
         let nested = self.begin_unit(APPLY_SAVEPOINT).await?;
-        let outcome = self.run_planned(&planned, &cancelled).await;
+        let outcome = self.run_planned(&checks, &planned, &cancelled).await;
         let affected = self.conclude(nested, APPLY_SAVEPOINT, outcome).await?;
 
         Ok(ApplyResult { affected })
     }
 
-    async fn run_planned(&mut self, planned: &[PlannedStatement], cancelled: &AtomicBool) -> Result<u64> {
+    async fn run_planned(&mut self, checks: &[TargetCheck], planned: &[PlannedStatement], cancelled: &AtomicBool) -> Result<u64> {
+        for check in checks {
+            if cancelled.load(Ordering::SeqCst) {
+                return Err(DatabaseError::cancelled());
+            }
+
+            let found: Option<i64> = self.connection.exec_first(check.sql.as_str(), my_params(&check.params)).await?;
+            let found = found.unwrap_or_default();
+
+            if found != 1 {
+                return Err(conflict(check.change, found as u64));
+            }
+        }
+
         let mut affected = 0;
 
         for (index, statement) in planned.iter().enumerate() {

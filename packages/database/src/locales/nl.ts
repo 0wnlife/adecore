@@ -289,7 +289,11 @@ export default {
             updated: 'Bijgewerkt door {{name}}, {{time}}',
             conflict: 'Er is niets opgeslagen. Rij {{row}} is intussen gewijzigd: {{values}}.',
             useTheirs: 'Hun waarde gebruiken',
-            keepMine: 'Mijn waarde houden'
+            keepMine: 'Mijn waarde houden',
+            compare: 'Vergelijken',
+            compareTitle: 'Rij {{row}}',
+            theirs: 'Hun waarde',
+            mine: 'Mijn waarde'
         },
         reload: 'Opnieuw laden',
         conflict: 'Wijziging {{number}} ({{row}}) paste niet op precies één rij. Er is niets opgeslagen. Vernieuw en probeer het opnieuw.',

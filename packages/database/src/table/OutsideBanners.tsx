@@ -1,8 +1,12 @@
-import { Banner, Button } from '@adecore/ui';
+import { Banner, Button, Dialog, ScrollArea } from '@adecore/ui';
 import { formatClock, formatNumber } from '@adecore/ui/format';
 import { CircleAlert, RefreshCw } from 'lucide-react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChangeAuthor } from '../client/types.ts';
+import { CODE_TEXT } from '../code-text.ts';
+import { draftOf } from '../grid/edit-value.ts';
+import type { EditValue } from '../protocol/index.ts';
 import { shorten } from './command-field.ts';
 import type { EditConflict } from './edit-conflicts.ts';
 import type { OutsideChange } from './outside-change.ts';
@@ -13,6 +17,10 @@ const NAME = '\u0000';
 
 // Enough to recognize a value by, while a whole text or file would push the table out of view.
 const SHOWN_CHARACTERS = 80;
+
+// Two long values are shown from a little before where they part.
+const SHARED_CHARACTERS = 200;
+const COMPARED_CHARACTERS = 100_000;
 
 interface OutsideBannerProps {
     change: OutsideChange;
@@ -76,20 +84,37 @@ function Author({ by }: { by: ChangeAuthor }) {
 
 interface ConflictBannerProps {
     conflict: EditConflict;
+    /* What the person made of the row, by column. */
+    mine: Readonly<Record<string, EditValue>>;
     onUseTheirs(): void;
     onKeepMine(): void;
 }
 
 /* One row at a time: what somebody else put in the cells a person edited, and which of the two stays. */
-export function ConflictBanner({ conflict, onUseTheirs, onKeepMine }: ConflictBannerProps) {
+export function ConflictBanner({ conflict, mine, onUseTheirs, onKeepMine }: ConflictBannerProps) {
     const { t } = useTranslation('database');
-
-    const values = Object.entries(conflict.theirs)
-        .map(([column, value]) => `${column} = ${shorten(valueText(value), SHOWN_CHARACTERS)}`)
-        .join(', ');
+    const [comparing, setComparing] = useState(false);
+    const theirs = Object.entries(conflict.theirs).map(([column, value]) => ({ column, value, text: valueText(value) }));
+    const values = theirs.map(({ column, text }) => `${column} = ${shorten(text, SHOWN_CHARACTERS)}`).join(', ');
+    const row = describeKey(conflict.key);
 
     return (
-        <Banner icon={CircleAlert} tone="error" message={t('table.outside.conflict', { row: describeKey(conflict.key), values })} className="shrink-0 pt-2">
+        <Banner icon={CircleAlert} tone="error" message={t('table.outside.conflict', { row, values })} className="shrink-0 pt-2">
+            {theirs.some(({ text }) => text.length > SHOWN_CHARACTERS) && (
+                <Button size="xs" onClick={() => setComparing(true)}>
+                    {t('table.outside.compare')}
+                </Button>
+            )}
+            <Dialog.Root open={comparing} onOpenChange={setComparing}>
+                <Dialog.Popup className="flex max-h-[calc(100vh-96px)] w-[960px] max-w-[calc(100vw-48px)] flex-col p-5">
+                    <Dialog.Title>{t('table.outside.compareTitle', { row })}</Dialog.Title>
+                    <div className="mt-4 flex min-h-0 flex-col gap-4 overflow-y-auto">
+                        {theirs.map(({ column, value }) => (
+                            <Comparison key={column} column={column} theirs={value} mine={mine[column]} />
+                        ))}
+                    </div>
+                </Dialog.Popup>
+            </Dialog.Root>
             <Button size="xs" onClick={onUseTheirs}>
                 {t('table.outside.useTheirs')}
             </Button>
@@ -97,5 +122,57 @@ export function ConflictBanner({ conflict, onUseTheirs, onKeepMine }: ConflictBa
                 {t('table.outside.keepMine')}
             </Button>
         </Banner>
+    );
+}
+
+interface ComparisonProps {
+    column: string;
+    theirs: EditValue;
+    mine: EditValue | undefined;
+}
+
+function comparedText(value: EditValue | undefined): string {
+    if (value === undefined || (value !== null && typeof value === 'object' && value.kind === 'default')) {
+        return 'DEFAULT';
+    }
+
+    return value === null ? 'NULL' : draftOf(value);
+}
+
+function Comparison({ column, theirs, mine }: ComparisonProps) {
+    const { t } = useTranslation('database');
+    const sides = [
+        { label: t('table.outside.theirs'), text: comparedText(theirs) },
+        { label: t('table.outside.mine'), text: comparedText(mine) }
+    ];
+    const [first, second] = sides.map((side) => side.text) as [string, string];
+    let shared = 0;
+
+    while (shared < first.length && shared < second.length && first[shared] === second[shared]) {
+        shared++;
+    }
+
+    const from = Math.max(0, shared - SHARED_CHARACTERS);
+
+    return (
+        <section className="flex min-w-0 flex-col gap-1.5">
+            <h3 className={`${CODE_TEXT} text-text`}>{column}</h3>
+            <div className="grid min-w-0 grid-cols-2 gap-3">
+                {sides.map(({ label, text }) => (
+                    <div key={label} className="flex min-w-0 flex-col gap-1">
+                        <span className="text-xs text-text-muted">{label}</span>
+                        <ScrollArea
+                            render={<pre aria-label={`${column}, ${label}`} />}
+                            className="h-64 rounded-lg border border-border bg-surface"
+                            viewportClassName={`p-2 ${CODE_TEXT} break-words whitespace-pre-wrap text-text`}
+                        >
+                            {from > 0 && '…'}
+                            {text.slice(from, from + COMPARED_CHARACTERS)}
+                            {text.length > from + COMPARED_CHARACTERS && '…'}
+                        </ScrollArea>
+                    </div>
+                ))}
+            </div>
+        </section>
     );
 }

@@ -139,7 +139,8 @@ export function RecordView({
     const fields = useRef<(HTMLElement | null)[]>([]);
     const blocks = useRef<(HTMLElement | null)[]>([]);
     const [editing, setEditing] = useState<Editing | null>(null);
-    const [opened, setOpened] = useState<ReadonlySet<number>>(() => new Set());
+    // By name, since another shape of the table puts another column in the same place.
+    const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set());
     const [shownVersion, setShownVersion] = useState(fieldsVersion);
     const row = index >= 0 ? rows[index] : undefined;
     const enumTypes = useMemo(() => columns.map((column) => parseEnumType(column.type)), [columns]);
@@ -254,11 +255,13 @@ export function RecordView({
             return;
         }
 
+        const { name } = columns[column]!;
+
         setOpened((now) => {
             const next = new Set(now);
 
-            if (!next.delete(column)) {
-                next.add(column);
+            if (!next.delete(name)) {
+                next.add(name);
             }
 
             return next;
@@ -299,7 +302,7 @@ export function RecordView({
                 const next = moveRow(index + direction);
 
                 // The field keeps the focus as the row under it changes, so no focus event starts the edit there.
-                if (next !== undefined && !opened.has(column)) {
+                if (next !== undefined && !opened.has(columns[column]!.name)) {
                     void beginEdit(next, column);
                 }
             } else {
@@ -363,7 +366,7 @@ export function RecordView({
                         const nullable = column.nullable !== false;
                         const placeholder = cell === null ? 'NULL' : typeof cell === 'object' && cell.kind === 'default' ? 'DEFAULT' : undefined;
                         const expandable = enumType === null && opensUp(cell, column.kind);
-                        const expanded = expandable && opened.has(position);
+                        const expanded = expandable && opened.has(column.name);
 
                         return (
                             <ContextMenu.Root key={`${fieldsVersion}:${position}`}>

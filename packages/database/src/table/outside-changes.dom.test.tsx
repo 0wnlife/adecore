@@ -364,6 +364,10 @@ describe('a table that changes outside the view', () => {
             await waitFor(() => expect(findAll('[role=columnheader]').some((header) => header.textContent!.includes('address'))).toBe(true));
             expect(findAll('[role=group][aria-label="Fields of customers"] textarea')).toEqual([]);
 
+            // Another column is not the one that was opened up.
+            await click(byLabel('Show full value'));
+            expect(findAll('[role=group][aria-label="Fields of customers"] textarea')).toEqual([]);
+
             heldCells = null;
             await perform(release);
             await waitFor(() => expect(editor().value).toBe('all of address'));

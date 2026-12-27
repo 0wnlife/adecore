@@ -190,6 +190,57 @@ describe('the page of a table', () => {
         expect(captured!.origin).toEqual({ kind: 'table', schema: 'main', table: 'customers' });
     });
 
+    test('is checked for a change that came in right before the submit, before the screen could say so', async () => {
+        await edit('Ada', 'mine');
+        recorded.respond('cell', () => ({ value: 'theirs' }));
+
+        await perform(() => {
+            client.notifyRowsChange(here);
+            byText('button', /^Submit/).click();
+        });
+
+        await waitFor(() => expect(byText('button', 'Keep mine')).toBeDefined());
+        expect(applied()).toEqual([]);
+    });
+
+    test('is not left for a last page that was counted before a change', async () => {
+        recorded.respond('count', () => ({ count: 512 }));
+        recorded.respond('rows', () => ({ ...pageOf([[1, 'Ada']]), hasMore: true }));
+        await refresh();
+        await waitFor(() => expect(cells()).toEqual(['1', 'Ada']));
+        const release = hold('count');
+        await click(byLabel('More actions'));
+        await click(byText('[role=menuitem]', /^Last page/));
+        await rowsChanged();
+        await release();
+
+        expect(cells()).toEqual(['1', 'Ada']);
+        expect(text()).not.toContain('512');
+        expect(recorded.of('rows').every((request) => request.params.offset === 0)).toBe(true);
+    });
+
+    test('keeps the same column opened up when another one goes', async () => {
+        const shapeOf = (names: string[]): void => {
+            recorded.respond('structure', () => structureOf({ columns: names.map((name) => ({ ...customers.columns[1]!, name })) }));
+            recorded.respond('rows', () => ({
+                ...pageOf([names.map((name) => `${name}\ntext`)]),
+                columns: names.map((name) => ({ name, type: 'TEXT', kind: 'text' }))
+            }));
+        };
+
+        shapeOf(['id', 'a', 'b', 'c']);
+        await shapeChanged();
+        await waitFor(() => expect(cells()).toHaveLength(4));
+        await click(byLabel('Record view'));
+        await click(findAll('[aria-label="Show full value"]')[2]!);
+        expect(editor().value).toBe('b\ntext');
+
+        shapeOf(['id', 'b', 'c']);
+        await shapeChanged();
+        await waitFor(() => expect(cells()).toHaveLength(3));
+        expect(findAll(`${FIELDS} textarea`).map((area) => (area as HTMLTextAreaElement).value)).toEqual(['b\ntext']);
+    });
+
     describe('that could not be replaced', () => {
         test('takes no edits after a submit, since its keys may name other records by now', async () => {
             await edit('1', '3');
@@ -404,6 +455,56 @@ describe('the page of a table', () => {
                 await waitFor(() => expect(byText('button', 'Keep mine')).toBeDefined());
                 expect(applied()).toEqual([]);
             });
+        });
+
+        test('is no edit any more once the whole of it is back', async () => {
+            await showRows(cut);
+            recorded.respond('cell', () => ({ value: 'cut-A' }));
+            await openField();
+            await type(editor(), 'mine\nstill');
+            await apply();
+            expect(byText('button', /^Submit/)).toBeDefined();
+            await type(editor(), 'cut-A');
+            await apply();
+            expect(findAll('button').some((button) => button.textContent!.startsWith('Submit'))).toBe(false);
+        });
+
+        test('goes along whole with a copy of its row, or there is no copy', async () => {
+            await showRows(cut);
+            const duplicate = async (): Promise<void> => {
+                await contextMenu(findAll('[role=gridcell]')[1]!);
+                await click(byText('[role=menuitem]', /^Duplicate row/));
+            };
+
+            recorded.respond('cell', () => {
+                throw new Error('The value failed.');
+            });
+            await duplicate();
+            await waitFor(() => expect(text()).toContain('The value failed.'));
+            expect(cells()).toHaveLength(2);
+
+            recorded.respond('cell', () => ({ value: 'cut-A' }));
+            await duplicate();
+            await waitFor(() => expect(cells()).toHaveLength(4));
+            await submit();
+            expect(applied()).toEqual([[{ kind: 'insert', values: expect.objectContaining({ name: 'cut-A' }) }]]);
+        });
+
+        test('can be compared from where the two part when it is too long for the message', async () => {
+            const long = 'x'.repeat(1500);
+            await showRows(cut);
+            recorded.respond('cell', () => ({ value: `${long}original` }));
+            await openField();
+            await type(editor(), `${long}mine`);
+            await apply();
+            await rowsChanged();
+            recorded.respond('cell', () => ({ value: `${long}outside` }));
+            await submit();
+            await click(await waitFor(() => byText('button', 'Compare')));
+
+            const shown = (side: string): string => find(`[role=dialog] [aria-label="name, ${side}"]`).textContent!;
+            expect(shown('Theirs')).toBe(`…${'x'.repeat(200)}outside`);
+            expect(shown('Mine')).toBe(`…${'x'.repeat(200)}mine`);
         });
 
         test('takes no other read of it for the value an edit started from', async () => {

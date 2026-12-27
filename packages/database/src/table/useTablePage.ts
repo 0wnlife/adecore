@@ -1,5 +1,5 @@
 import { messageOf } from '@adecore/ui';
-import { useCallback, useRef } from 'react';
+import { useCallback, useRef, type RefObject } from 'react';
 import type { DatabaseSession } from '../client/types.ts';
 import type { RowsResult, TableStructure } from '../protocol/index.ts';
 import { useLoaded } from './useLoaded.ts';
@@ -17,9 +17,12 @@ export interface TablePage {
     readonly where: string;
     readonly orderBy: string;
     readonly offset: number;
+    /* How many changes from outside were known when the read began. Once more are known, the rows may be old. */
+    readonly outsideChanges: number;
 }
 
 interface PageQuery extends Pick<TablePage, 'where' | 'orderBy' | 'offset'> {
+    readonly outsideChanges: RefObject<number>;
     readonly limit: number;
 }
 
@@ -35,13 +38,19 @@ interface TablePageState {
     expireStructure(): void;
 }
 
-export function useTablePage(session: DatabaseSession, schema: string, table: string, { where, orderBy, offset, limit }: PageQuery): TablePageState {
+export function useTablePage(
+    session: DatabaseSession,
+    schema: string,
+    table: string,
+    { where, orderBy, offset, limit, outsideChanges }: PageQuery
+): TablePageState {
     const wanted = useRef(0);
     const known = useRef<{ version: number; structure: TableStructure } | null>(null);
 
     const load = useLoaded(
         async (signal): Promise<TablePage> => {
             const version = wanted.current;
+            const knownChanges = outsideChanges.current;
             const kept = known.current?.version === version ? known.current.structure : null;
 
             const reading: Promise<Pick<TablePage, 'structure' | 'structureError'>> =
@@ -68,7 +77,7 @@ export function useTablePage(session: DatabaseSession, schema: string, table: st
                 known.current = { version, structure: shape.structure };
             }
 
-            return { ...shape, rows, where, orderBy, offset };
+            return { ...shape, rows, where, orderBy, offset, outsideChanges: knownChanges };
         },
         JSON.stringify([where, orderBy, offset, limit])
     );

@@ -67,6 +67,22 @@ describe('setEdit', () => {
         expect(pending.edits).toEqual({ 1: { bio: 'abc' } });
     });
 
+    test('a preview goes by the whole value its first edit started from', () => {
+        const cut: Cell = { kind: 'longText', preview: 'abc', length: 9000 };
+        const edited = setEdit(emptyPending, 1, 'bio', 'mine', cut, 'abc-whole');
+        expect(setEdit(edited, 1, 'bio', 'abc-whole', cut, 'something else').edits).toEqual({});
+        expect(setEdit(edited, 1, 'bio', 'something else', cut, 'something else').originals).toEqual(edited.originals);
+        expect(setEdit(emptyPending, 1, 'bio', 'abc-whole', cut, 'abc-whole')).toEqual(emptyPending);
+
+        // A NULL that was read is a value, and one nobody read is not.
+        expect(setEdit(setEdit(emptyPending, 1, 'bio', 'mine', cut, null), 1, 'bio', null, cut).edits).toEqual({});
+        expect(setEdit(emptyPending, 1, 'bio', null, cut).edits).toEqual({ 1: { bio: null } });
+
+        // Once an edit is reverted, the next one starts from what is read then.
+        const again = setEdit(revertRow(edited, 1), 1, 'bio', 'mine', cut);
+        expect(again.originals).toEqual({});
+    });
+
     test('NULL and DEFAULT are values of their own', () => {
         const nulled = setEdit(emptyPending, 0, 'bio', null, 'x');
         expect(nulled.edits[0]).toEqual({ bio: null });

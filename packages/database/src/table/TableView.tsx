@@ -32,8 +32,9 @@ import {
 import { DatabaseRequestError, type Connection } from '../client/types.ts';
 import { aggregateBlock, blockSize, type RangeBlock } from '../grid/aggregates.ts';
 import { DataGrid } from '../grid/DataGrid.tsx';
+import { isPreview } from '../grid/display.ts';
 import type { GridSort } from '../grid/sort.ts';
-import type { ColumnRequest, FocusedCell, FocusRequest, GridMenuContext } from '../grid/types.ts';
+import type { ColumnRequest, FocusedCell, FocusRequest, GridMenuContext, GridRow } from '../grid/types.ts';
 import { ValueDock } from '../grid/ValueDock.tsx';
 import { valueOfCell, type EditValue, type RowChange, type TableStructure, type Value } from '../protocol/index.ts';
 import type { LiteralValue, SqlTarget } from '../sql.ts';
@@ -57,7 +58,7 @@ import {
     type FilterChip
 } from './command-field.ts';
 import { findEditConflicts, isSettled, type EditConflict } from './edit-conflicts.ts';
-import { buildGridColumns, buildGridRows, cloneValues, parseRowKey } from './grid-rows.ts';
+import { buildGridColumns, buildGridRows, cloneValues, isCopied, parseRowKey } from './grid-rows.ts';
 import { importableColumns } from './import-mapping.ts';
 import { ImportDialog } from './ImportDialog.tsx';
 import { layoutStorageKey } from './layout-store.ts';
@@ -86,7 +87,7 @@ import { foreignKeyOf, referenceOf, type Reference } from './references.ts';
 import { TableStatusBar } from './TableStatusBar.tsx';
 import { TableToolbar } from './TableToolbar.tsx';
 import { useStoredLayout } from './useStoredLayout.ts';
-import { useTablePage } from './useTablePage.ts';
+import { useTablePage, type TablePage } from './useTablePage.ts';
 import { useTableTransfer, type TransferNotice } from './useTableTransfer.ts';
 
 /* Where the width of the record view is kept, in pixels, for every table. */
@@ -226,7 +227,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
     const [range, setRange] = useState<RangeBlock | null>(null);
 
     const applied = useMemo((): Filters => ({ where: chipsToWhere(chips), orderBy: chipsToOrderBy(engine, chips) }), [chips, engine]);
-    const tablePage = useTablePage(session, schema, table, { ...applied, offset, limit: pageSize });
+    const tablePage = useTablePage(session, schema, table, { ...applied, offset, limit: pageSize, outsideChanges });
     const page = tablePage.page;
     const structure = page?.structure ?? null;
     const loaded = page?.rows ?? null;
@@ -259,6 +260,14 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
     const changeCount = pendingCount(pending);
     const unsaved = changeCount + drafts.length;
 
+    /* A count that is under way would bring back a total from before what happened, and a jump to the last page with it. */
+    const forgetCount = (): void => {
+        counter.current?.abort();
+        counter.current = null;
+        setCounting(false);
+        setCounted(null);
+    };
+
     const transfer = useTableTransfer({
         client,
         session,
@@ -270,7 +279,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
         orderBy: applied.orderBy,
         // An import takes a while, and edits may have come in since it started.
         onImported: useStableCallback(() => {
-            setCounted(null);
+            forgetCount();
 
             // The grid took edits while the file was picked and read, and a reload would move the rows under them.
             if (unsaved === 0) {
@@ -326,11 +335,11 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
         }
 
         outsideChanges.current++;
+        forgetCount();
         tablePage.expireStructure();
         setOutside((now) => addOutsideChange(now, 'schema', change, Date.now()));
 
         if (unsaved === 0 && !typing.current.grid && !typing.current.record) {
-            setCounted(null);
             setUpdated(change.by === undefined ? null : { name: change.by.name, at: Date.now() });
             tablePage.reload();
         }
@@ -338,7 +347,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
 
     useRowsChange(connection.id, schema, table, (change) => {
         outsideChanges.current++;
-        setCounted(null);
+        forgetCount();
         setOutside((now) => addOutsideChange(now, 'rows', change, Date.now()));
 
         // A page on its way may have been read before the change.
@@ -433,9 +442,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
 
         guard(() => {
             remember({ where, orderBy, filters });
-            counter.current?.abort();
-            setCounting(false);
-            setCounted(null);
+            forgetCount();
             setOffset(0);
             setFailure(null);
             setChips([...next]);
@@ -483,7 +490,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
 
     const refresh = (): void => {
         guard(() => {
-            setCounted(null);
+            forgetCount();
             setFailure(null);
             setUpdated(null);
             tablePage.expireStructure();
@@ -633,14 +640,42 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
 
     const deleteSelected = (): void => deleteRows(selected);
 
-    const cloneRows = (keys: readonly string[]): void => {
+    const addCopies = useStableCallback((from: TablePage | null, copies: readonly Record<string, EditValue>[]): void => {
+        if (editable && from === page) {
+            setPending((now) => copies.reduce(addInsertWith, now));
+        }
+    });
+
+    /* A cell the page only has a preview of is read first, since a copy without it would hold another value than its row. */
+    const cloneRows = async (keys: readonly string[]): Promise<void> => {
         if (!editable) {
             return;
         }
 
         const wanted = new Set(keys);
-        const copies = rows.filter((row) => wanted.has(row.key)).map((row) => cloneValues(columns, row.cells));
-        setPending((now) => copies.reduce(addInsertWith, now));
+        const copied = rows.filter((row) => wanted.has(row.key));
+        const isCut = (row: GridRow, column: number): boolean => isPreview(row.cells[column] ?? null) && isCopied(columns[column]!);
+
+        if (!copied.some((row) => columns.some((_, column) => isCut(row, column)))) {
+            addCopies(
+                page,
+                copied.map((row) => cloneValues(columns, row.cells))
+            );
+
+            return;
+        }
+
+        const whole = await Promise.all(
+            copied.map((row) => Promise.all(columns.map((_, column) => (isCut(row, column) ? loadValue(row.key, column) : (row.cells[column] ?? null)))))
+        );
+
+        // One that could not be read said why, and no copy is better than half of one.
+        if (whole.every((cells) => cells.every((cell) => cell !== undefined))) {
+            addCopies(
+                page,
+                whole.map((cells) => cloneValues(columns, cells as GridRow['cells']))
+            );
+        }
     };
 
     const revertRowKeys = (keys: Iterable<string>): void => {
@@ -760,7 +795,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
 
         return (
             <>
-                <ContextMenu.Item disabled={!editable} onClick={() => cloneRows(context.rowKeys)}>
+                <ContextMenu.Item disabled={!editable} onClick={() => void cloneRows(context.rowKeys)}>
                     <Icon icon={CopyPlus} size={14} />
                     {t('table.menu.duplicateRows', { count, formatted: formatNumber(count) })}
                     <Kbd shortcut={DUPLICATE_ROWS} />
@@ -804,7 +839,8 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
         setConflicts(null);
 
         try {
-            if (outside !== null) {
+            // The page knows what it was read after. What is on screen may lag behind a change that came in just now.
+            if (page.outsideChanges !== outsideChanges.current) {
                 const edited = { schema, table, structure, loaded, pending: submitted };
                 let checked: number;
                 let found: EditConflict[];
@@ -835,7 +871,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
             }
 
             discardPending();
-            setCounted(null);
+            forgetCount();
 
             tablePage.reload();
         } catch (error) {
@@ -919,7 +955,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
                 onRefresh={refresh}
                 onAddRow={addRow}
                 onDeleteRows={deleteSelected}
-                onCloneRows={() => cloneRows([...selected])}
+                onCloneRows={() => void cloneRows([...selected])}
                 onRevertRows={() => revertRowKeys(selected)}
                 onToggleRecordView={toggleRecordView}
                 onPageSizeChange={changePageSize}
@@ -944,6 +980,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
             {conflict !== undefined && (
                 <ConflictBanner
                     conflict={conflict}
+                    mine={pending.edits[conflict.row] ?? {}}
                     onUseTheirs={() => settleConflict(dropEdits(pending, conflict.row, Object.keys(conflict.theirs)))}
                     onKeepMine={() => settleConflict(pending)}
                 />
@@ -1021,7 +1058,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
                                 })}
                                 queryMenu={queryMenu}
                                 menu={gridMenu}
-                                onDuplicateRows={editable ? cloneRows : undefined}
+                                onDuplicateRows={editable ? (keys) => void cloneRows(keys) : undefined}
                                 onFollow={onAction === undefined ? undefined : follow}
                                 canFollow={(cell) => referenceAt(cell) !== null}
                                 onRangeChange={setRange}

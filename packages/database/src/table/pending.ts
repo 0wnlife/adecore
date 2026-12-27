@@ -47,18 +47,20 @@ export function valuesEqual(left: EditValue | undefined, right: EditValue | unde
  */
 export function setEdit(pending: PendingChanges, row: number, column: string, value: EditValue, original: Cell, read?: Value): PendingChanges {
     const { [row]: current = {}, ...others } = pending.edits;
-    const { [column]: _replaced, ...kept } = current;
-    const next = valuesEqual(value, valueOfCell(original)) ? kept : { ...kept, [column]: value };
+    const { [column]: replaced, ...kept } = current;
+    const { [originalKey(row, column)]: former, ...originals } = pending.originals;
+    const started = replaced === undefined ? read : former;
+    const whole = valueOfCell(original);
 
-    const edits = Object.keys(next).length === 0 ? others : { ...others, [row]: next };
-
-    if (current[column] !== undefined) {
-        return { ...pending, edits };
+    if (valuesEqual(value, whole === undefined ? started : whole)) {
+        return { ...pending, edits: Object.keys(kept).length === 0 ? others : { ...others, [row]: kept }, originals };
     }
 
-    const { [originalKey(row, column)]: _former, ...originals } = pending.originals;
-
-    return { ...pending, edits, originals: read === undefined ? originals : { ...originals, [originalKey(row, column)]: read } };
+    return {
+        ...pending,
+        edits: { ...others, [row]: { ...kept, [column]: value } },
+        originals: started === undefined ? originals : { ...originals, [originalKey(row, column)]: started }
+    };
 }
 
 export function addInsertWith(pending: PendingChanges, values: Readonly<Record<string, EditValue>>): PendingChanges {

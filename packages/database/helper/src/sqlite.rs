@@ -18,8 +18,8 @@ use crate::quoting::Dialect;
 use crate::splitter::{split_statements, top_level_words};
 use crate::sql::{
     DEFAULT_EXECUTE_CELL_LIMIT, DEFAULT_EXECUTE_LIMIT, Paging, Param, cell_sql, conflict, count_sql, export_query, foreign_key_action, fragment, page_sql,
-    paging, paging_with, pick_row_key, plan_apply, resolve_cell_limit, resolve_limit, resolve_max_bytes, rows_sql, single_statement, sort_tables,
-    statement_verb, table_kind,
+    paging, paging_with, pick_row_key, plan_apply, plan_target_checks, resolve_cell_limit, resolve_limit, resolve_max_bytes, rows_sql, single_statement,
+    sort_tables, statement_verb, table_kind,
 };
 
 const DIALECT: Dialect = Dialect::Sqlite;
@@ -728,8 +728,23 @@ fn apply_changes(connection: &Connection, read_only: bool, params: &ApplyParams,
 
     let structure = table_structure(connection, &params.schema, &params.table)?;
     let planned = plan_apply(DIALECT, &structure, &params.changes)?;
+    let checks = plan_target_checks(DIALECT, &structure, &params.changes)?;
 
     in_savepoint(connection, "adecore_apply", || {
+        for check in &checks {
+            if cancelled.load(Ordering::SeqCst) {
+                return Err(DatabaseError::cancelled());
+            }
+
+            let found: i64 = connection
+                .prepare(&check.sql)?
+                .query_row(params_from_iter(sql_values(&check.params)), |row| row.get(0))?;
+
+            if found != 1 {
+                return Err(conflict(check.change, found as u64));
+            }
+        }
+
         let mut affected = 0;
 
         for (index, statement) in planned.iter().enumerate() {
