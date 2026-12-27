@@ -36,7 +36,7 @@ function countControls(element: HTMLElement): number {
  * Whether what a pane with tabs brings fits beside its tabs. Counted again whenever it changes, as when
  * the tab in front portals other controls in, wherever it stands at the time.
  */
-function useBesideTabs(part: RefObject<HTMLElement | null>, enabled: boolean, container: HTMLElement | null, hasMenu: boolean): boolean {
+function useBesideTabs(part: RefObject<HTMLElement | null>, enabled: boolean, container: HTMLElement | null, hasMenu: boolean, menuOpen: boolean): boolean {
     const [beside, setBeside] = useState(true);
     const counted = useRef<HTMLElement | null>(null);
 
@@ -46,7 +46,8 @@ function useBesideTabs(part: RefObject<HTMLElement | null>, enabled: boolean, co
 
         counted.current = element;
 
-        if (!enabled || element === null || typeof MutationObserver === 'undefined') {
+        // The open popover holds the actions, so what is left in the part says nothing about how many there are.
+        if (!enabled || menuOpen || element === null || typeof MutationObserver === 'undefined') {
             return;
         }
 
@@ -63,7 +64,7 @@ function useBesideTabs(part: RefObject<HTMLElement | null>, enabled: boolean, co
 
         return () => observer.disconnect();
         // Again on every move: the part is a new element in its new place.
-    }, [part, enabled, beside, container, hasMenu]);
+    }, [part, enabled, beside, container, hasMenu, menuOpen]);
 
     return beside;
 }
@@ -120,7 +121,8 @@ function useFolded(
         }
 
         const part = fold === null ? actions.current : copy.current;
-        const row = part?.closest('[data-pane-fold]')?.parentElement;
+        // Not by way of the copy, which is gone while the popover is open.
+        const row = element.querySelector('[data-pane-fold]')?.parentElement;
         const observed = new Set<Element>();
         let rest: ReturnType<typeof setTimeout> | undefined;
 
@@ -278,7 +280,7 @@ export function PaneBar({
     const hasActions = hasNode(actions);
     const hasPart = hasActions || hasNode(accessory) || hasNode(trailing);
     const hasMenu = menu !== undefined;
-    const beside = useBesideTabs(partRef, tabs && hasPart, container, hasMenu);
+    const beside = useBesideTabs(partRef, tabs && hasPart, container, hasMenu, menuOpen);
     // Beside the tabs nothing folds: what does not fit there has a bar of its own.
     const folded = useFolded(tabs ? actionsBar : bar, actionsRef, copyRef, hasActions && !(tabs && beside), container, hasMenu, menuOpen);
     const inContainer = container !== null;

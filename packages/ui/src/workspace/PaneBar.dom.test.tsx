@@ -308,6 +308,27 @@ describe('PaneBar that folds', () => {
         expect(more()).toBe(folded);
     });
 
+    test('keeps its popover open while what stands after the actions still leaves them no room', async () => {
+        trailingWidth = 100;
+        await show(bar({ trailing: <span data-trailing="" /> }));
+        await resize(350);
+        expect(more()).not.toBeNull();
+
+        trailingWidth = 250;
+        await resize(450);
+        await act(async () => more()!.click());
+        await rest();
+        expect(more()?.getAttribute('aria-expanded')).toBe('true');
+    });
+
+    test('keeps its popover open in a pane with tabs, where it holds the controls that are counted', async () => {
+        width = 200;
+        await show(<PaneBar title="Tabs" tabs actions={controls(4)} moreActionsLabel="More" />);
+        await act(async () => more()!.click());
+        await rest();
+        expect(more()?.getAttribute('aria-expanded')).toBe('true');
+    });
+
     test('folds again with its popover closed', async () => {
         await show(bar());
         await resize(200);
