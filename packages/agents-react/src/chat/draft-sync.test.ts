@@ -84,6 +84,15 @@ describe('a host that follows the drafts', () => {
         expect(heard).toHaveLength(2);
     });
 
+    test('hears the name of a reference, which changes no text', () => {
+        writeDraft(CHAT, { ...typed('see #plan'), references: ['view-1'] });
+        listen();
+        writeDraftSoon(CHAT, { ...typed('see #plan'), references: ['view-1'], referenceNames: { 'view-1': 'plan' } });
+        writeDraftSoon(CHAT, { ...typed('see #plan'), references: ['view-1'], referenceNames: { 'view-1': 'plan' } });
+
+        expect(heard).toHaveLength(1);
+    });
+
     test('does not hear the draft it set itself, and hears the change after it', () => {
         listen();
         setDraft(CHAT, typed('from the phone'));

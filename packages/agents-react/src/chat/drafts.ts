@@ -376,6 +376,12 @@ function sameFiles(first: readonly ChatAttachmentUpload[], second: readonly Chat
     );
 }
 
+function sameNames(first: Readonly<Record<string, string>> = {}, second: Readonly<Record<string, string>> = {}): boolean {
+    const ids = Object.keys(first);
+
+    return ids.length === Object.keys(second).length && ids.every((id) => first[id] === second[id]);
+}
+
 function sameDraft(first: ChatDraft, second: ChatDraft): boolean {
     return (
         first === second ||
@@ -386,6 +392,7 @@ function sameDraft(first: ChatDraft, second: ChatDraft): boolean {
             sameList(first.skills, second.skills) &&
             sameList(first.chats, second.chats) &&
             sameList(first.references, second.references) &&
+            sameNames(first.referenceNames, second.referenceNames) &&
             sameFiles(first.attachments, second.attachments) &&
             // By place, since a file read from storage again has another key.
             JSON.stringify(storedImageRefs(first)) === JSON.stringify(storedImageRefs(second)))
