@@ -1459,6 +1459,7 @@ export class ChatSession {
             this.thread.reset({
                 agentSessionId: null,
                 limit: undefined,
+                failure: undefined,
                 running: false,
                 status: 'idle',
                 activeTurnId: null,
@@ -1914,7 +1915,7 @@ export class ChatSession {
         const noted = turn !== null && !this.wentOn(turn);
 
         if (limited) {
-            this.emit([this.thread.patchInfo({ limit: undefined })]);
+            this.emit([this.thread.patchInfo({ limit: undefined, failure: undefined })]);
         }
 
         if (noted) {

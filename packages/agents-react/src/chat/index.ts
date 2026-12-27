@@ -36,6 +36,7 @@ export { type Look } from '../host/timeline-row';
 export { mcpCallOf } from './logic/tool-looks';
 export { handbackReportOf } from './logic/handback';
 export { limitView } from './logic/limit';
+export { type ChatState, chatStateOf } from './logic/chat-state';
 export { summarizeGroup, deriveTimelineRows } from './logic/timeline';
 export { type TimelineRow, type SubagentBranch } from '../host/timeline-row';
 export { toolSummary, type FileChange } from './logic/tools';

@@ -459,6 +459,7 @@ describe('a resume owed after a limit', () => {
         await flush();
         expect(run.session.info.resumeAt).toBeUndefined();
         expect(run.session.info.limit).toBeUndefined();
+        expect(run.session.info.failure).toBeUndefined();
         expect(owed.lapsed).toBe(1);
         expect(run.session.wake({ text: 'A task you gave has settled.', label: 'Lexer', taskIds: [] })).not.toBeNull();
         await run.session.dispose();
@@ -477,6 +478,7 @@ describe('a resume owed after a limit', () => {
         run.session.continuedElsewhere('Continued in a fork');
         await flush();
         expect(run.session.info.limit).toBeUndefined();
+        expect(run.session.info.failure).toBeUndefined();
         expect(run.session.info.resumeAt).toBeUndefined();
         expect(owed.lapsed).toBe(1);
         expect(run.session.thread.list().find((item) => item.id === `continued-${limitedId}`)).toMatchObject({ text: 'Continued in a fork' });

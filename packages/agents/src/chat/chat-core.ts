@@ -2361,11 +2361,12 @@ export class ChatCore {
      * rest on connect.
      */
     private announceStatus(chatId: string, info: ChatInfo): void {
-        // An idle chat still shows its limit, resume, subagents, commands and goal, so the status alone misses a change. The request ids
+        // An idle chat still shows its limit, failure, resume, subagents, commands and goal, so the status alone misses a change. The request ids
         // are here because a second request may open or settle while the chat stays at `needs-you`.
         const said = JSON.stringify([
             info.status,
             info.limit ?? null,
+            info.failure ?? null,
             info.resumeAt ?? null,
             info.resumeAtReset ?? null,
             info.delegating ?? false,

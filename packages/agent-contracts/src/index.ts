@@ -59,6 +59,8 @@ export {
     scheduledWakeupAt,
     ChatTurnLimitSchema,
     type ChatTurnLimit,
+    ChatFailureSchema,
+    type ChatFailure,
     ChatGoalStatusSchema,
     type ChatGoalStatus,
     ChatGoalSchema,

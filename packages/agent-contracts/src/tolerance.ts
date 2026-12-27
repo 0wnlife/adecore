@@ -4,6 +4,7 @@ import type {
     ChatApprovalItem,
     ChatBackgroundTask,
     ChatEvent,
+    ChatFailure,
     ChatGoalStatus,
     ChatItem,
     ChatQuestionItem,
@@ -40,6 +41,7 @@ export type OpenUnions = {
 export type OpenWords = {
     AgentStatus: AgentStatus;
     ChatBackgroundTaskKind: ChatBackgroundTask['kind'];
+    ChatFailureKind: ChatFailure['kind'];
     ChatGoalStatus: ChatGoalStatus;
     ChatRequestKind: ChatRequestKind;
     ChatTurnLimitKind: ChatTurnLimit['kind'];

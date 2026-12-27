@@ -106,7 +106,9 @@ export class ChatThread {
         const held = patch.status === 'running' && this.holds.size > 0 ? { ...patch, status: 'needs-you' as const } : patch;
         // Thinking belongs to the turn it happens in, whichever way that turn ended.
         const ended = 'activeTurnId' in patch && this.info.thinking !== undefined ? { thinking: undefined } : {};
-        this.info = { ...this.info, ...ended, ...held };
+        // The one place every turn opens through, whoever opened it.
+        const opened = typeof patch.activeTurnId === 'string' && this.info.failure !== undefined ? { failure: undefined } : {};
+        this.info = { ...this.info, ...ended, ...opened, ...held };
 
         return { type: 'info', info: this.info };
     }

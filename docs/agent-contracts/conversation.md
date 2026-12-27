@@ -26,6 +26,7 @@ The fields a client reads most:
 | `requests`                              | The approvals and questions waiting on a person, oldest first, at most `CHAT_REQUEST_LIMITS.perChat`.    |
 | `usage`                                 | `ChatUsage` (`ChatUsageSchema`): context tokens, context window, cost, turns and an estimated context `breakdown`. `cacheTtlMs` and `cacheExpiresAt` give the prompt cache lifetime when the CLI reports it. `contextPending` is set after a compaction whose CLI named no size: the context tokens read 0 until the next count. |
 | `limit`, `resumeAt`, `resumeAtReset`    | The limit the last turn stopped on, when the host resumes, and the chat's switch for that.               |
+| `failure`                               | `ChatFailure` (`ChatFailureSchema`): set while the last turn is one that ended on an error. See [Failures](#failures). |
 | `goal`                                  | `ChatGoal`: the objective, its status and progress. Absent without a goal.                               |
 | `thinking`                              | `{ tokens }` while the model thinks: the CLI's running estimate, also for thinking it shows no text of. Absent otherwise, and from a CLI that gives no estimate. |
 | `forkOf`, `hidden`, `suggestedTitle`    | Where a fork came from, a chat no list should show, and the CLI's session title.                         |
@@ -151,6 +152,10 @@ A host may store values past `CHAT_PAYLOAD_INLINE_BYTES` apart from the thread. 
 ## Limits
 
 A usage limit or an overloaded model is an `error` turn with `limit: { kind: 'usage' | 'overload', resetsAt? }`. `resetsAt` is absent when the CLI named no time. `ChatInfo.limit` repeats it for the header until the next turn opens.
+
+## Failures
+
+A turn that ends on an error leaves its chat `idle` while the CLI still runs, so the status alone reads as finished. `ChatInfo.failure` says otherwise: `at` is when the turn ended, and `kind` is `usage` or `overload` for a turn that stopped on a limit and `error` for anything else. It goes when the next turn opens. A turn a person stopped leaves none, and neither does an error outside a turn. A client gets it with `chat.status`, and it survives a restart of the host.
 
 ## Goals
 

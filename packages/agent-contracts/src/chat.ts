@@ -215,6 +215,17 @@ export const ChatTurnLimitSchema = z.object({
 export type ChatTurnLimit = z.infer<typeof ChatTurnLimitSchema>;
 
 /*
+ * That a chat's last turn ended on an error, which its status does not say: a chat whose CLI still runs is
+ * `idle` again. `usage` and `overload` are the kinds of `ChatTurnLimit`; anything else that went wrong is `error`.
+ */
+export const ChatFailureSchema = z.object({
+    // When the turn ended, in milliseconds since the epoch.
+    at: z.number(),
+    kind: openValues(z.enum(['error', 'usage', 'overload']), 'ChatFailureKind')
+});
+export type ChatFailure = z.infer<typeof ChatFailureSchema>;
+
+/*
  * A goal the chat's CLI works toward on its own, turn after turn, until it is met: Claude Code's and Codex's
  * `/goal`. The statuses are this schema's own, so a client that validates a chat payload whole never meets
  * a new value inside one it already knew. `usage-limited` and `budget-limited` are Codex's: the plan's limit,
@@ -376,6 +387,8 @@ export const ChatInfoSchema = z.object({
     resumeAtReset: z.boolean().optional(),
     // The limit the last turn stopped on, until the next turn opens: what a header shows without the thread.
     limit: ChatTurnLimitSchema.optional(),
+    // Set while the last turn is one that ended on an error, until the next turn opens; absent after a turn a person stopped.
+    failure: ChatFailureSchema.optional(),
     // When the daemon takes the chat up again on its own, after the limit its last turn stopped on; absent while nothing is owed.
     resumeAt: z.number().optional(),
     // What the chat waits on a person for, oldest first and at most `CHAT_REQUEST_LIMITS.perChat`; absent while nothing waits.

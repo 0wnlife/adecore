@@ -300,6 +300,24 @@ describe('the hooks of ChatCore', () => {
         expect(backgroundSaid().slice(before)).toEqual([1, 0]);
     });
 
+    test('tell every client that a turn failed while the host holds the chat for a person, and keep it on disk', async () => {
+        const chats = open();
+        const heard: AgentEvent[] = [];
+        chats.subscribe('client-1', (event) => heard.push(event));
+        await chats.create({ chatId: 'chat-1', cwd: home });
+        await chats.send('chat-1', 'start');
+        await settle();
+        chats.holdForPerson('chat-1', 'card');
+        heard.length = 0;
+        backendHost!.onEvent({ type: 'turn.done', state: 'error', costUsd: 0, error: 'API Error: 500' });
+
+        const said = heard.flatMap((event) => (event.event === 'chat.status' ? [event.payload.info] : [])).at(-1);
+        expect(said).toMatchObject({ status: 'needs-you', failure: { kind: 'error' } });
+
+        await chats.shutdown();
+        expect((await store.read('chat-1'))?.info.failure).toEqual(said!.failure!);
+    });
+
     test('a turn the host went down in ends in the words of the host', async () => {
         const chats = new ChatCore({
             providers,

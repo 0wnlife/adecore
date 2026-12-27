@@ -433,6 +433,44 @@ describe('ThreadProjector', () => {
         expect(other.thread.info).toMatchObject({ status: 'error', activeTurnId: null, usage: { turns: 0 } });
     });
 
+    test.each([
+        ['an API error', { type: 'turn.done', state: 'error', costUsd: 0, error: 'API Error: 500' }, 'error'],
+        ['a usage limit', { type: 'turn.done', state: 'error', costUsd: 0, limit: { kind: 'usage', resetsAt: 9 } }, 'usage'],
+        ['an overloaded model', { type: 'turn.done', state: 'error', costUsd: 0, limit: { kind: 'overload' } }, 'overload'],
+        ['a CLI that failed', { type: 'failed', message: 'gone' }, 'error'],
+        ['a CLI that went down', { type: 'exit', exitCode: 1 }, 'error']
+    ] as [string, BackendEvent, string][])('the chat says its last turn ended on %s, until the next one opens', (_name, event, kind) => {
+        const { thread, project } = setup();
+        project(event);
+        const turn = thread.get('turn-1');
+        expect(thread.info.failure).toEqual({ at: expect.any(Number), kind: kind as 'error' });
+        expect(turn).toMatchObject({ kind: 'turn', endedAt: thread.info.failure!.at });
+
+        project({ type: 'text.delta', ref: 'next', text: 'Again' });
+        expect(thread.info.activeTurnId).not.toBeNull();
+        expect(thread.info.failure).toBeUndefined();
+    });
+
+    test('a turn that finished or that a person stopped is no failure', () => {
+        for (const state of ['done', 'aborted'] as const) {
+            const { thread, project } = setup();
+            project({ type: 'turn.done', state, costUsd: 0 });
+            expect(thread.info.failure).toBeUndefined();
+        }
+    });
+
+    test('what goes wrong outside a turn neither sets nor clears the failure of the last turn', () => {
+        const idle = idleSetup();
+        idle.project({ type: 'turn.done', state: 'error', costUsd: 0, error: 'A background agent failed' }, { type: 'failed', message: 'gone' });
+        expect(idle.thread.info.failure).toBeUndefined();
+
+        const failed = setup();
+        failed.project({ type: 'turn.done', state: 'error', costUsd: 0, error: 'API Error: 500' });
+        const { failure } = failed.thread.info;
+        failed.project({ type: 'turn.done', state: 'done', costUsd: 0 }, { type: 'exit', exitCode: 0 });
+        expect(failed.thread.info.failure).toEqual(failure!);
+    });
+
     test('a result outside a turn keeps the limit the last turn stopped on', () => {
         const { thread, project } = setup();
         project({ type: 'turn.done', state: 'error', costUsd: 0, limit: { kind: 'usage', resetsAt: 100000 }, error: 'limit' });

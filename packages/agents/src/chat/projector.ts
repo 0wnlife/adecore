@@ -1,6 +1,7 @@
 import type {
     ChatBackgroundTask,
     ChatEvent,
+    ChatInfo,
     ChatItem,
     ChatNoteItem,
     ChatSubagentItem,
@@ -609,7 +610,7 @@ export class ThreadProjector {
                 events.push(this.note('error', event.message));
                 this.settleOpenItems(events, !event.processAlive, true);
                 this.closeTurn('error', 0, events);
-                events.push(this.thread.patchInfo({ status: 'error', activeTurnId: null }));
+                events.push(this.thread.patchInfo({ status: 'error', activeTurnId: null, ...this.failureOf('error') }));
 
                 break;
             case 'exit':
@@ -1319,7 +1320,8 @@ export class ThreadProjector {
                 activeTurnId: null,
                 usage: { ...usage, costUsd: costUsd || usage.costUsd, turns: usage.turns + 1 },
                 // A result outside a turn (a background subagent that failed) says nothing about the limit the last turn stopped on.
-                ...(activeTurnId === null ? {} : { limit: state === 'error' ? limit : undefined })
+                ...(activeTurnId === null ? {} : { limit: state === 'error' ? limit : undefined }),
+                ...this.failureOf(state, limit)
             })
         );
     }
@@ -1344,6 +1346,7 @@ export class ThreadProjector {
                 running: false,
                 status: busy ? 'error' : 'idle',
                 activeTurnId: null,
+                ...this.failureOf(busy ? 'error' : 'done'),
                 ...(this.thread.info.background?.length ? { background: [] } : {})
             })
         );
@@ -1376,6 +1379,14 @@ export class ThreadProjector {
                 ...(limit === undefined || state !== 'error' ? {} : { limit })
             })
         );
+    }
+
+    /* What the chat says about the turn `closeTurn` just settled; nothing when the error came outside a turn. */
+    private failureOf(state: 'done' | 'aborted' | 'error', limit?: ChatTurnLimit): Pick<ChatInfo, 'failure'> {
+        const turnId = this.thread.info.activeTurnId;
+        const turn = turnId === null ? undefined : this.thread.get(turnId);
+
+        return state === 'error' && turn?.kind === 'turn' ? { failure: { at: turn.endedAt ?? this.now(), kind: limit?.kind ?? 'error' } } : {};
     }
 
     /* One note per process, which names more servers as they fail, and leaves out those an earlier process already named. */

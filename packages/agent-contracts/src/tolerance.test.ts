@@ -169,6 +169,7 @@ describe('the tables that type a tolerant read', () => {
         const words = {
             AgentStatus: true,
             ChatBackgroundTaskKind: true,
+            ChatFailureKind: true,
             ChatGoalStatus: true,
             ChatRequestKind: true,
             ChatTurnLimitKind: true,
