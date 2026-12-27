@@ -170,6 +170,11 @@ export interface ChatCoreHooks {
      */
     projectConfigFor?(chatId: string): boolean;
     /*
+     * The folder this chat's agent keeps its memory in, absolute; absent leaves it where the CLI puts it. Asked before
+     * every turn, like the folders, and only for a chat on Claude Code.
+     */
+    memoryFolderFor?(chatId: string): string | undefined;
+    /*
      * Whether this chat's CLI predicts the next prompt after each turn, which costs a model request of its own.
      * Asked when a process starts; absent predicts none.
      */
@@ -752,6 +757,7 @@ export class ChatCore {
             resumeInstructions: () => this.hooks.resumeInstructionsFor?.(payload.chatId) ?? null,
             folders: () => this.hooks.foldersFor?.(payload.chatId) ?? [],
             projectConfig: () => this.hooks.projectConfigFor?.(payload.chatId) ?? true,
+            memoryFolder: () => this.hooks.memoryFolderFor?.(payload.chatId),
             promptSuggestions: () => this.hooks.promptSuggestionsFor?.(payload.chatId) ?? false,
             subagent: () => this.hooks.subagentFor?.(payload.chatId) ?? false,
             owesWake: () => (this.hooks.taskRows?.(payload.chatId) ?? []).some((task) => task.wake === 'pending'),

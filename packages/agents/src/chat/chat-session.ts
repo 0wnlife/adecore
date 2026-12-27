@@ -136,6 +136,8 @@ export interface ChatSessionOptions {
     folders?(): readonly string[];
     // False runs the CLI without the configuration of the working folder; asked before every turn like the folders.
     projectConfig?(): boolean;
+    // Where the agent keeps its memory; asked before every turn like the folders.
+    memoryFolder?(): string | undefined;
     // Whether the CLI predicts the next prompt; asked when a process starts, so a change reaches a running one on its next start.
     promptSuggestions?(): boolean;
     // Whether another agent delegated this chat its work; asked when a process starts.
@@ -363,6 +365,7 @@ export class ChatSession {
     private launchedRuntimeMode: RuntimeMode | null = null;
     private launchedFolders: readonly string[] = [];
     private launchedProjectConfig = true;
+    private launchedMemoryFolder: string | undefined;
     // The session the running CLI was told to resume; null once it started fresh or that session was found gone.
     private launchedResume: string | null = null;
     // The last session a CLI did not take up, and the turn it was for; the next message that meets the same goes on in a new session.
@@ -3088,7 +3091,21 @@ export class ChatSession {
 
     /* A change in what the host hands the process, which nobody picked and the next answer can do without. */
     private changedByHost(): boolean {
-        return !sameFolders(this.options.folders?.() ?? [], this.launchedFolders) || this.loadsProjectConfig() !== this.launchedProjectConfig;
+        return !this.launchedAsHostAsks();
+    }
+
+    /* Whether the process still has the folders, the project configuration and the memory folder the host names now. */
+    private launchedAsHostAsks(): boolean {
+        return (
+            sameFolders(this.options.folders?.() ?? [], this.launchedFolders) &&
+            this.loadsProjectConfig() === this.launchedProjectConfig &&
+            this.memoryFolder() === this.launchedMemoryFolder
+        );
+    }
+
+    /* Undefined for every other CLI, so a folder it cannot take never costs it a new process. */
+    private memoryFolder(): string | undefined {
+        return this.options.provider.claudeCode === undefined ? undefined : this.options.memoryFolder?.();
     }
 
     private loadsProjectConfig(): boolean {
@@ -3181,8 +3198,7 @@ export class ChatSession {
             !this.replaceProcess &&
             this.info.account === this.launchedAccount &&
             this.info.cwd === this.launchedCwd &&
-            sameFolders(this.options.folders?.() ?? [], this.launchedFolders) &&
-            this.loadsProjectConfig() === this.launchedProjectConfig
+            this.launchedAsHostAsks()
         );
     }
 
@@ -3295,6 +3311,8 @@ export class ChatSession {
         const folders = this.options.folders?.() ?? [];
         this.launchedFolders = folders;
         this.launchedProjectConfig = projectConfig;
+        const memoryFolder = this.memoryFolder();
+        this.launchedMemoryFolder = memoryFolder;
         this.replacing = replacing;
         this.launchedResume = replacing === null ? info.agentSessionId : null;
         this.conversationLost = false;
@@ -3320,6 +3338,7 @@ export class ChatSession {
             ...(info.usage.cacheTtlMs === undefined ? {} : { cacheTtlMs: info.usage.cacheTtlMs }),
             ...(folders.length > 0 ? { folders } : {}),
             ...(projectConfig ? {} : { projectConfig }),
+            ...(memoryFolder === undefined ? {} : { memoryFolder }),
             ...(this.options.promptSuggestions?.() ? { promptSuggestions: true } : {}),
             ...(this.options.subagent?.() ? { subagent: true } : {}),
             ...(this.options.owesWake ? { owesWake: this.options.owesWake } : {}),

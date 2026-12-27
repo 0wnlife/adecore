@@ -246,6 +246,12 @@ The CLI reads the bearer token from `tokenVariable` in its own environment, so s
 
 `cliMcpAllowArgs(kind, name)` runs every tool of the server without asking, in every mode: `--allowedTools=mcp__<name>` for Claude Code and `--allow-tool=<name>` for Copilot. Codex gets them allowed in its `cliMcpArgs` already. Allow a server only when it checks each call itself.
 
+## Memory
+
+Claude Code keeps what it remembers in a folder it derives from the working folder, so a worktree starts without the memory of its project. Return an absolute folder from `memoryFolderFor(chatId)` to give every chat of a project the same one. The host asks before every turn, like `foldersFor`, and a change starts the next turn in a new process.
+
+The folder reaches the CLI as `autoMemoryDirectory` in the settings it starts with, which win over the person's own. A person who turned memory off keeps it off. For a terminal, pass the same setting yourself: `claude --settings '{"autoMemoryDirectory":"/absolute/folder"}'`. The other CLIs have no such setting, and `BackendLaunch.memoryFolder` stays unset for them.
+
 ## Folders you do not trust
 
 A CLI reads configuration from its working folder: settings with hooks and allow-lists, MCP servers, skills and commands. From an untrusted folder, that configuration can run commands outside the chat's runtime mode. Return `false` from `projectConfigFor(chatId)` for such a chat. The host asks before every turn, like `foldersFor`, and a change starts the next turn in a new process. Absent or `true` loads the configuration as usual.

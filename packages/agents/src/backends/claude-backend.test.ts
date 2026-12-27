@@ -393,6 +393,18 @@ describe('the Claude backend', () => {
         await backend.dispose();
     });
 
+    test('keeps its memory in the folder the launch names, beside the settings of the selection', async () => {
+        const run = open(fakeClaude, {
+            memoryFolder: '/work/shared-memory',
+            selection: { model: 'claude-opus-5', options: { fastMode: true } }
+        });
+
+        await run.backend.start();
+        const argv = run.cli.started[0]!.argv;
+        expect(JSON.parse(argv[argv.indexOf('--settings') + 1]!)).toEqual({ fastMode: true, autoMemoryDirectory: '/work/shared-memory' });
+        await run.backend.dispose();
+    });
+
     test('loads the configuration of its folder unless the launch says otherwise', async () => {
         const run = open();
         await run.backend.start();

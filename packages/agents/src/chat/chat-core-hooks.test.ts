@@ -136,6 +136,46 @@ describe('the hooks of ChatCore', () => {
         expect(launches.at(-1)?.projectConfig).toBeUndefined();
     });
 
+    test('name the folder a chat keeps its memory in, and start its next turn in a new process once that changes', async () => {
+        let folder: string | undefined = '/memory/one';
+        const chats = open({ memoryFolderFor: () => folder });
+
+        const say = async (text: string): Promise<void> => {
+            await chats.send('remembers', text);
+            await settle();
+            backendHost!.onEvent({ type: 'turn.done', state: 'done', costUsd: 0 });
+            await settle();
+        };
+
+        await chats.create({ chatId: 'remembers', cwd: home });
+        await say('first');
+        await say('second');
+        expect(launches.map((launch) => launch.memoryFolder)).toEqual(['/memory/one']);
+
+        folder = '/memory/two';
+        await say('third');
+        folder = undefined;
+        await say('fourth');
+        expect(launches.map((launch) => launch.memoryFolder)).toEqual(['/memory/one', '/memory/two', undefined]);
+        expect('memoryFolder' in launches.at(-1)!).toBe(false);
+    });
+
+    test('leave the memory folder out for a CLI that is not Claude Code', async () => {
+        core = new ChatCore({
+            providers: idleProviders({ provider: codexProvider, onLaunch: (launch) => launches.push(launch) }),
+            store,
+            attachments: new AttachmentStore(home),
+            env: { HOME: home, PATH: '/bin' },
+            hooks: { memoryFolderFor: () => '/memory/one' }
+        });
+
+        await core.create({ chatId: 'other', cwd: home, provider: 'codex' });
+        await core.send('other', 'hello');
+        await settle();
+        expect(launches).toHaveLength(1);
+        expect('memoryFolder' in launches[0]!).toBe(false);
+    });
+
     test('refuse the turn of a CLI that cannot ignore the configuration of its folder', async () => {
         const incapable = new ProviderRegistry({
             detect: async () => ({ installed: true, version: 'test' }),

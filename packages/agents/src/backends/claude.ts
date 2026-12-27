@@ -34,14 +34,16 @@ export function claudeEffort(selection: ModelSelection): EffortLevel | null {
  * A 200k pick turns auto-compact on over the person's own setting, since `claudeEnv` only moves
  * where it compacts and a CLI under `-p` never stops at a window (measured on Claude Code 2.1.283).
  * The window rides in the blob's `env` as well: an `env` in the person's own settings.json wins
- * over the process environment, and this blob wins over that file.
+ * over the process environment, and this blob wins over that file. The memory folder can only stand
+ * here or in the person's own settings, since the CLI ignores it in a project's checked-in file.
  */
-export function claudeSettings(selection: ModelSelection): ClaudeSettings | null {
+export function claudeSettings(selection: ModelSelection, memoryFolder?: string): ClaudeSettings | null {
     const env = claudeEnv(selection);
 
     const settings = {
         ...(selection.options.fastMode === true ? { fastMode: true } : {}),
         ...(selection.options.contextWindow === '200k' ? { autoCompactEnabled: true } : {}),
+        ...(memoryFolder === undefined ? {} : { autoMemoryDirectory: memoryFolder }),
         ...(Object.keys(env).length > 0 ? { env } : {})
     };
 
@@ -52,6 +54,7 @@ export function claudeSettings(selection: ModelSelection): ClaudeSettings | null
 export type ClaudeSettings = {
     readonly fastMode?: boolean;
     readonly autoCompactEnabled?: boolean;
+    readonly autoMemoryDirectory?: string;
     readonly env?: Record<string, string>;
 };
 

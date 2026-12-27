@@ -514,10 +514,10 @@ export class ClaudeBackend implements ChatBackend {
     }
 
     private queryOptions(executable: string, key: string | null): Options {
-        const { selection, runtimeMode, resume, folders, projectConfig, instructions, mcpServers = [] } = this.launch;
+        const { selection, runtimeMode, resume, folders, projectConfig, memoryFolder, instructions, mcpServers = [] } = this.launch;
         const permissionMode = claudePermissionMode(runtimeMode);
         const effort = claudeEffort(selection);
-        const settings = claudeSettings(selection);
+        const settings = claudeSettings(selection, memoryFolder);
         const allowedServers = mcpServers.filter((server) => server.allowTools === true).map((server) => `mcp__${server.name}__*`);
         const allowedTools = [...(this.options.allowedTools ?? []), ...allowedServers];
 

@@ -86,6 +86,9 @@ export interface BackendLaunch {
     folders?: readonly string[];
     // False keeps the CLI from loading configuration out of `cwd` (settings, hooks, MCP servers); absent loads it.
     projectConfig?: boolean;
+    // The folder the agent keeps what it remembers in, absolute, instead of the one its CLI picks for `cwd`. Only Claude
+    // Code has one to move (`autoMemoryDirectory`).
+    memoryFolder?: string;
     // MCP servers the session loads, each in the form its backend's CLI takes them: a session request, an SDK option
     // or arguments on the command line.
     mcpServers?: readonly ChatMcpServer[];
