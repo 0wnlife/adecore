@@ -371,12 +371,15 @@ export class ChatCompletionsBackend implements ChatBackend {
     /* What the host makes of a status. It may ask the API for more first, which a stop does not wait for. */
     private async refusalOf(status: number, signal: AbortSignal): Promise<Error> {
         signal.throwIfAborted();
-        const stopped = Promise.withResolvers<never>();
-        const stop = (): void => stopped.reject(asError(signal.reason));
-        signal.addEventListener('abort', stop, { once: true });
+        let stop = (): void => undefined;
+
+        const stopped = new Promise<never>((_resolve, reject) => {
+            stop = () => reject(asError(signal.reason));
+            signal.addEventListener('abort', stop, { once: true });
+        });
 
         try {
-            return await Promise.race([this.spec.httpError(status), stopped.promise]);
+            return await Promise.race([this.spec.httpError(status), stopped]);
         } finally {
             signal.removeEventListener('abort', stop);
         }
