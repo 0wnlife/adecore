@@ -135,3 +135,75 @@ describe('the aggregation', () => {
         expect(split.sessions).toBe(1);
     });
 });
+
+describe('what the buckets cannot add up to', () => {
+    const DAY_ONE = '2026-09-09T09:00:00.000Z';
+    const DAY_TWO = '2026-09-10T09:00:00.000Z';
+
+    test('counts a session that went on for two days once per model, project, provider and account', async () => {
+        const records = [record({ at: DAY_ONE }), record({ at: DAY_TWO }), record({ at: DAY_TWO, sessionId: 's-2' })];
+        const { buckets, models, projects, providers, sessions } = await aggregate(records, week, prices, []);
+        expect(buckets.reduce((sum, bucket) => sum + bucket.sessions, 0)).toBe(3);
+        expect(sessions).toBe(2);
+        expect(models[0]!.sessions).toBe(2);
+        expect(projects[0]).toMatchObject({ sessions: 2, byProvider: { claude: { sessions: 2 } }, models: [{ sessions: 2 }] });
+        expect(providers).toMatchObject([{ provider: 'claude', sessions: 2, accounts: [{ account: 'claude', sessions: 2 }] }]);
+    });
+
+    test('counts a session that switched models for both, and once for its provider', async () => {
+        const records = [record({ at: DAY_TWO }), record({ at: DAY_TWO, model: 'claude-sonnet-4-5' })];
+        const { projects, providers, slots } = await aggregate(records, week, prices, []);
+        expect(projects[0]!.models!.map((model) => model.sessions)).toEqual([1, 1]);
+        expect(projects[0]!.byProvider.claude!.sessions).toBe(1);
+        expect(providers[0]!.sessions).toBe(1);
+        expect(slots[0]!.sessionsByProvider).toEqual({ claude: 1 });
+    });
+
+    test('keeps the sessions of two providers apart when they share an id', async () => {
+        const records = [record({ at: DAY_TWO }), record({ at: DAY_TWO, provider: 'codex', model: 'gpt-5.6' })];
+        const { projects, slots } = await aggregate(records, week, prices, []);
+        expect(projects[0]!.sessions).toBe(2);
+        expect(slots[0]!.sessionsByProvider).toEqual({ claude: 1, codex: 1 });
+    });
+
+    test('splits a project per provider and model into parts that add up to it', async () => {
+        const records = [
+            record({ at: DAY_ONE }),
+            record({ at: DAY_TWO, model: 'claude-sonnet-4-5' }),
+            record({ at: DAY_TWO, provider: 'codex', model: 'model-nobody-sells' })
+        ];
+
+        const [project] = (await aggregate(records, week, prices, [])).projects;
+        expect(project!.models).toHaveLength(3);
+        expect(project!.models!.reduce((sum, model) => sum + (model.costUsd ?? 0), 0)).toBeCloseTo(project!.costUsd);
+        expect(project!.models!.reduce((sum, model) => sum + model.cacheSavingsUsd, 0)).toBeCloseTo(project!.cacheSavingsUsd!);
+        expect(project!.models!.find((model) => model.model === 'model-nobody-sells')!.costUsd).toBeNull();
+    });
+
+    test('names the projects of every day', async () => {
+        const records = [record({ at: DAY_ONE }), record({ at: DAY_TWO }), record({ at: DAY_TWO, cwd: '/work/other' })];
+        const { slots, projects } = await aggregate(records, week, prices, []);
+
+        expect(slots.map((slot) => [slot.slot, slot.projects.map((project) => project.folder)])).toEqual([
+            ['2026-09-09', ['/work/repo']],
+            ['2026-09-10', ['/work/repo', '/work/other']]
+        ]);
+
+        const own = slots.flatMap((slot) => slot.projects.filter((project) => project.folder === '/work/repo'));
+        expect(own.reduce((sum, project) => sum + project.costUsd!, 0)).toBeCloseTo(projects.find((project) => project.folder === '/work/repo')!.costUsd);
+        expect(own[0]).toMatchObject({ tokens: 1_190, output: 40, sessions: 1 });
+    });
+
+    test('splits a provider per account without a filter, and leaves the buckets folded', async () => {
+        const records = [record({ at: DAY_TWO }), record({ at: DAY_TWO, account: 'claude_work', sessionId: 's-2' })];
+        const { providers, buckets } = await aggregate(records, week, prices, []);
+        expect(providers[0]!.accounts.map((account) => [account.account, account.sessions]).sort()).toEqual([
+            ['claude', 1],
+            ['claude_work', 1]
+        ]);
+        expect(buckets).toHaveLength(1);
+
+        const filtered = await aggregate(records, { ...week, accounts: ['claude_work'] }, prices, []);
+        expect(filtered.providers[0]!.accounts.map((account) => account.account)).toEqual(['claude_work']);
+    });
+});

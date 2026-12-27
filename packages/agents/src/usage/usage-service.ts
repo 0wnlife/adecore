@@ -100,7 +100,7 @@ export class UsageService {
         await this.fresh();
 
         const records = this.scanner.records();
-        const { buckets, models, projects, sessions } = await aggregate(records, payload, this.prices, await this.knownProjects());
+        const { buckets, models, projects, providers, slots, sessions } = await aggregate(records, payload, this.prices, await this.knownProjects());
 
         return {
             from: payload.from,
@@ -110,6 +110,8 @@ export class UsageService {
             buckets,
             models,
             projects,
+            providers,
+            slots,
             sessions,
             scan: {
                 at: this.report.at,
