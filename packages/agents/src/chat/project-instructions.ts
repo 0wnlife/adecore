@@ -1,7 +1,8 @@
+import { constants } from 'node:fs';
 import { open, realpath, stat } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
 import { climbsOut } from '@adecore/utils/path';
-import { permittedName } from './api-file-tools.ts';
+import { permittedName, verifyPath } from './api-file-tools.ts';
 
 const FILES = ['AGENTS.md', 'CLAUDE.md'];
 
@@ -27,11 +28,11 @@ async function readInstructions(cwd: string, name: string): Promise<string | nul
     const local = relative(root, path);
 
     // One name often links to the other. A link to anywhere the file tools refuse would send that file to the API.
-    if (climbsOut(local) || !local.split(sep).every(permittedName) || !(await stat(path)).isFile()) {
+    if (climbsOut(local) || !local.split(sep).every(permittedName)) {
         return null;
     }
 
-    const { text, cut } = await readStart(path);
+    const { text, cut } = await readStart(root, path);
 
     if (text.trim() === '') {
         return null;
@@ -46,12 +47,26 @@ async function readInstructions(cwd: string, name: string): Promise<string | nul
     ].join('\n\n');
 }
 
-async function readStart(path: string): Promise<{ text: string; cut: boolean }> {
-    const handle = await open(path, 'r');
+async function readStart(root: string, path: string): Promise<{ text: string; cut: boolean }> {
+    const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
 
     try {
+        const opened = await handle.stat();
+
+        if (!opened.isFile()) {
+            throw new Error('The instructions are not a file.');
+        }
+
         const { buffer, bytesRead } = await handle.read(Buffer.alloc(MAX_BYTES + 1), 0, MAX_BYTES + 1, 0);
         const cut = bytesRead > MAX_BYTES;
+
+        // The path was checked before it was opened, and what was read has to be what the check saw.
+        await verifyPath(root, path);
+        const now = await stat(path);
+
+        if (now.dev !== opened.dev || now.ino !== opened.ino) {
+            throw new Error('The instructions changed during the read.');
+        }
 
         // As a stream, the decoder leaves out a character the cut went through instead of failing on it.
         const text = new TextDecoder('utf-8', { fatal: true }).decode(buffer.subarray(0, Math.min(bytesRead, MAX_BYTES)), { stream: cut });

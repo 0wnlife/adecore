@@ -63,7 +63,7 @@ async function checkedPath(cwd: string, path: string, signal?: AbortSignal, crea
     return { root, target, path: parts.join('/') || '.' };
 }
 
-async function verifyPath(root: string, target: string): Promise<void> {
+export async function verifyPath(root: string, target: string): Promise<void> {
     const resolved = await realpath(target);
     const local = relative(root, resolved);
     if (climbsOut(local) || resolved !== target) {
