@@ -94,7 +94,7 @@ describe("the app's action on what is selected in a database view", () => {
 
         expect(selection).toMatchObject({
             kind: 'rows',
-            connection: { id: 'one', name: 'Shop' },
+            connection: { id: 'one', name: 'Shop', engine: 'sqlite' },
             origin: { kind: 'table', schema: 'main', table: 'customers', where: 'id < 9' },
             columns: COLUMNS,
             rowCount: 2
@@ -143,13 +143,18 @@ describe("the app's action on what is selected in a database view", () => {
         await pick(0, MOD);
         await press(grid, 'k', { ...MOD, altKey: true, code: 'KeyK' });
 
+        await pick(0, MOD);
+        await contextMenu(findAll('[role=gridcell]')[5]!);
+        await click(byText('[role=menuitem]', /^Hand over 2 rows/));
+
         // A cell a person goes to after that is a selection of its own.
         await press(grid, 'ArrowDown');
         await press(grid, 'k', { ...MOD, altKey: true, code: 'KeyK' });
 
         const texts = await Promise.all(taken.map(({ selection }) => (selection.kind === 'rows' ? selection.text('csv') : null)));
         expect(texts.slice(0, 2).map((found) => found?.text)).toEqual(['id,name\r\n1,Ada\r\n3,', 'id,name\r\n3,']);
-        expect(taken[2]!.selection).toMatchObject({ rowCount: 1, columns: [COLUMNS[0]!] });
+        expect(texts[2]).toEqual(texts[0]!);
+        expect(taken[3]!.selection).toMatchObject({ rowCount: 1, columns: [{}] });
     });
 
     test('runs from its shortcut on the selection, next to the focused cell', async () => {
@@ -198,6 +203,8 @@ describe("the app's action on what is selected in a database view", () => {
         const { selection } = taken[0]!;
         expect(selection).toMatchObject({ origin: { schema: 'main' } });
         expect(selection.kind === 'rows' && (await selection.text('json')).previews).toBe(1);
+        expect(selection.kind === 'rows' && (await selection.text('json', { maxRows: -1 })).text).toBe('[]');
+        expect(document.body.textContent).not.toContain('Copied');
     });
 
     test('takes the error of a statement together with its SQL', async () => {
@@ -207,7 +214,7 @@ describe("the app's action on what is selected in a database view", () => {
 
         expect(taken[0]!.selection).toEqual({
             kind: 'error',
-            connection,
+            connection: { id: 'one', name: 'Shop', engine: 'sqlite' },
             schema: 'main',
             sql: 'SELECT * FROM nope',
             message: 'no such table: nope',
