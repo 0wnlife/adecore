@@ -110,6 +110,13 @@ function previousUsage(usage: ReadonlyMap<string, FileUsage>, entry: HistoryEntr
     return entry.op === 'add' && known?.provider === entry.usage.provider ? known : undefined;
 }
 
+/* A transcript read while it was still empty only says on a later line which session spawned it. */
+function parentOf(known: FileUsage, added: FileUsage): Pick<FileUsage, 'parentId'> {
+    const parentId = added.parentId ?? known.parentId;
+
+    return parentId === undefined ? {} : { parentId };
+}
+
 /* Folds one line into what every path counted. */
 export function applyEntry(usage: Map<string, FileUsage>, entry: HistoryEntry): void {
     const known = previousUsage(usage, entry);
@@ -120,7 +127,12 @@ export function applyEntry(usage: Map<string, FileUsage>, entry: HistoryEntry): 
         return;
     }
 
-    usage.set(entry.path, { ...known, records: foldByKey([...known.records, ...entry.usage.records]), tail: entry.usage.tail });
+    usage.set(entry.path, {
+        ...known,
+        ...parentOf(known, entry.usage),
+        records: foldByKey([...known.records, ...entry.usage.records]),
+        tail: entry.usage.tail
+    });
 }
 
 interface DecodedHistory {
@@ -165,6 +177,7 @@ export function decodeHistory(bytes: Uint8Array): DecodedHistory {
         }
 
         known.tail = entry.usage.tail;
+        Object.assign(known, parentOf(known, entry.usage));
         appended.add(entry.path);
     }
 

@@ -125,6 +125,17 @@ test('a Codex thread takes in the threads it spawned, at every depth, but not a 
     expect(await inputs()).toEqual([11_100, 11_000, 100_000]);
 });
 
+test('a thread whose transcript was still empty on the first read counts for the thread that spawned it', async () => {
+    const { codex, start } = await workspace({ 'codex/root.jsonl': codexSession('root', 100), 'codex/child.jsonl': '' });
+    const root = async (): Promise<number[]> => (await start().sessions([{ provider: 'codex', sessionId: 'root' }])).map((session) => session.totals.input);
+    expect(await root()).toEqual([100]);
+
+    await writeFile(join(codex, 'child.jsonl'), codexThread('child', { parent_thread_id: 'root' }, 1_000));
+    expect(await root()).toEqual([1_100]);
+    // The second time from the lines of the history alone.
+    expect(await root()).toEqual([1_100]);
+});
+
 test('threads that name each other as parent are counted once each', async () => {
     const { start } = await workspace({
         'codex/a.jsonl': codexThread('a', { parent_thread_id: 'b' }, 100),
