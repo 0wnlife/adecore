@@ -496,7 +496,8 @@ export default {
         references: {
             canvas: 'On this canvas',
             views: 'Views',
-            noMatch: 'No view or node matches',
+            output: 'Output',
+            noMatch: 'Nothing matches',
             currentProject: 'This project',
             kinds: {
                 canvas: 'canvas',

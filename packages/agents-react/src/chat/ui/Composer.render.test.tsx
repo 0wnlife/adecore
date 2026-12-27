@@ -753,7 +753,7 @@ describe('# references', () => {
         await composer.type('# Title #1');
         expect(composer.page.host.querySelector('[role="listbox"]')).toBeNull();
         await composer.type(' #Zebra');
-        expect(composer.page.host.textContent).toContain('No view or node matches');
+        expect(composer.page.host.textContent).toContain('Nothing matches');
     });
 
     test('a host without views offers its chats behind #', async () => {

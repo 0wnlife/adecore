@@ -496,7 +496,8 @@ export default {
         references: {
             canvas: 'Op dit canvas',
             views: 'Weergaven',
-            noMatch: 'Geen weergave of node gevonden',
+            output: 'Output',
+            noMatch: 'Niets gevonden',
             currentProject: 'Dit project',
             kinds: {
                 canvas: 'canvas',
