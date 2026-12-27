@@ -54,8 +54,8 @@ interface RecordViewProps {
     onEditingChange?(editing: boolean): void;
     /* Told for each field that is opened up, once it holds a draft that is not applied and once it no longer does. */
     onDraftChange?(dirty: boolean): void;
-    /* The same for the row shown wherever it stands, while the key of a row names its place in the page. Without it, that place. */
-    rowIdentity?: string;
+    /* Another number for every page the rows come from. A field that is opened up starts over with a new page, since rows and columns are named by their place in it. */
+    page?: number;
     onFollow?(cell: FocusedCell): void;
     canFollow?(cell: FocusedCell): boolean;
     onClose(): void;
@@ -116,7 +116,7 @@ export function RecordView({
     onFocusedCellChange,
     onEditingChange,
     onDraftChange,
-    rowIdentity,
+    page = 0,
     onFollow,
     canFollow,
     onClose,
@@ -363,7 +363,7 @@ export function RecordView({
                                     </span>
                                     {expanded ? (
                                         <WholeValue
-                                            key={`${rowIdentity ?? row.key}:${position}`}
+                                            key={`${page}:${row.key}:${position}`}
                                             row={row}
                                             column={position}
                                             columns={columns}
@@ -461,10 +461,9 @@ function WholeValue({
     const { t } = useTranslation('database');
     const cell = row.cells[column] ?? null;
     const known = wholeValueOf(cell);
-    const [fetched, setFetched] = useState<{ value: Value | undefined } | null>(null);
-    // A page that loads again brings a new preview of the same cell. The value it had stays until the new one is there, and a draft with it.
-    const value = known ?? fetched?.value;
-    const waiting = known === undefined && fetched === null;
+    const [fetched, setFetched] = useState<{ cell: unknown; value: Value | undefined } | null>(null);
+    const value = known ?? (fetched !== null && fetched.cell === cell ? fetched.value : undefined);
+    const waiting = known === undefined && (fetched === null || fetched.cell !== cell);
 
     useEffect(() => {
         if (known !== undefined || loadValue === undefined) {
@@ -475,7 +474,7 @@ function WholeValue({
 
         void loadValue(row.key, column).then((whole) => {
             if (live) {
-                setFetched({ value: whole });
+                setFetched({ cell, value: whole });
             }
         });
 

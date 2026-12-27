@@ -243,10 +243,12 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
     const loaded = rowsLoad.value?.result ?? null;
     const loadedOffset = rowsLoad.value?.offset ?? 0;
     const [selectedOn, setSelectedOn] = useState(loaded);
+    const [page, setPage] = useState(0);
 
     // Row keys are positions in the page, so a selection goes with the page it was made on.
     if (loaded !== selectedOn) {
         setSelectedOn(loaded);
+        setPage((now) => now + 1);
         setSelected(NO_KEYS);
 
         // Whatever changed in the rows is in the page that just came in.
@@ -308,9 +310,6 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
     // The record view shows the row of the focused cell, or the first row before a cell has the focus.
     const focusedIndex = focus === null ? -1 : rows.findIndex((row) => row.key === focus.rowKey);
     const recordIndex = focusedIndex >= 0 ? focusedIndex : rows.length > 0 ? 0 : -1;
-
-    const recordRow = recordIndex < 0 ? null : parseRowKey(rows[recordIndex]!.key);
-    const recordKey = structure === null || loaded === null || recordRow?.kind !== 'loaded' ? null : rowKeyOf(structure, loaded, recordRow.index);
 
     const selectionFigures = useMemo(
         () =>
@@ -732,6 +731,13 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
             return;
         }
 
+        // The page loads again after a submit, which would take the draft with it.
+        if (openDrafts > 0) {
+            setFailure(t('table.unapplied'));
+
+            return;
+        }
+
         const changes = toRowChanges(structure, loaded, submitted);
         const discardsBefore = discards.current;
         setSubmitting(true);
@@ -889,7 +895,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
                                 columns={columns}
                                 rows={rows}
                                 index={recordIndex}
-                                rowIdentity={recordKey === null ? undefined : JSON.stringify(recordKey)}
+                                page={page}
                                 onDraftChange={(dirty) => setOpenDrafts((now) => now + (dirty ? 1 : -1))}
                                 onIndexChange={changeRecordIndex}
                                 focusedColumn={focus !== null && focusedIndex === recordIndex ? focus.column : null}

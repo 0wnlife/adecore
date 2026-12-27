@@ -278,6 +278,7 @@ export default {
         retry: 'Try again',
         dismiss: 'Dismiss',
         changed: 'The table changed. Reload to see it.',
+        unapplied: 'Nothing was saved. Apply or revert the text in the opened field first.',
         outside: {
             table: '{{name}} changed this table.',
             database: '{{name}} changed this database.',

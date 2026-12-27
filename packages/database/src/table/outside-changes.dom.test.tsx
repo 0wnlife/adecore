@@ -219,31 +219,52 @@ describe('a table that changes outside the view', () => {
             expect(reads()).toBe(before);
         });
 
-        test('keeps it in a value that was cut off while a submit of another edit loads the page again', async () => {
-            recorded.respond('rows', () => ({
-                columns: [
-                    { name: 'id', type: 'INTEGER', kind: 'integer' },
-                    { name: 'name', type: 'TEXT', kind: 'text' }
-                ],
-                rows: [
-                    [1, { kind: 'longText', preview: 'one', length: 5000 }],
-                    [2, 'Linus']
-                ],
-                hasMore: false,
-                elapsedMs: 0
-            }));
-            recorded.respond('cell', () => ({ value: 'one and all' }));
+        test('is thrown away with the page, also when the same row comes back unchanged', async () => {
             await click(byLabel('Refresh'));
             await click(byText('[role=dialog] button', 'Discard and reload'));
-            await waitFor(() => expect(editor().value).toBe('one and all'));
-            await edit('Linus', 'Grace');
-            await type(editor(), 'mine');
-            const before = reads();
-            await submit();
-            await waitFor(() => expect(reads()).toBe(before + 1));
-            await waitFor(() => expect(cellWith('Linus')).toBeDefined());
+            await waitFor(() => expect(editor().value).toBe('one\ntwo'));
+        });
 
+        test('stops a submit of another edit until it is applied', async () => {
+            await edit('2', '3');
+            await submit();
+            expect(page()).toContain('Nothing was saved. Apply or revert the text in the opened field first.');
             expect(editor().value).toBe('mine');
+            expect(recorded.of('apply')).toEqual([]);
+
+            await click(byText('button', 'Apply'));
+            await submit();
+            await waitFor(() => expect(recorded.of('apply')).toHaveLength(1));
+            expect(recorded.of('apply')[0]!.params.changes).toHaveLength(2);
+        });
+
+        test('leaves nothing of a column behind once another stands in its place', async () => {
+            const cut = (column: string): void =>
+                recorded.respond('rows', () => ({
+                    columns: [
+                        { name: 'id', type: 'INTEGER', kind: 'integer' },
+                        { name: column, type: 'TEXT', kind: 'text' }
+                    ],
+                    rows: [[1, { kind: 'longText', preview: 'cut', length: 5000 }]],
+                    hasMore: false,
+                    elapsedMs: 0
+                }));
+            recorded.respond('cell', ({ column }) => ({ value: `all of ${column}` }));
+            cut('name');
+            await click(byLabel('Refresh'));
+            await click(byText('[role=dialog] button', 'Discard and reload'));
+            await waitFor(() => expect(editor().value).toBe('all of name'));
+
+            let release = (): void => undefined;
+            heldCells = new Promise((resolve) => (release = resolve));
+            cut('address');
+            await shapeChanged();
+            await waitFor(() => expect(findAll('[role=columnheader]').some((header) => header.textContent!.includes('address'))).toBe(true));
+            expect(findAll('[role=group][aria-label="Fields of customers"] textarea')).toEqual([]);
+
+            heldCells = null;
+            await perform(release);
+            await waitFor(() => expect(editor().value).toBe('all of address'));
         });
 
         test('never hands it to another row that comes to stand in its place', async () => {
