@@ -163,7 +163,7 @@ function Comparison({ column, theirs, mine }: ComparisonProps) {
                         <span className="text-xs text-text-muted">{label}</span>
                         <ScrollArea
                             render={<pre aria-label={`${column}, ${label}`} />}
-                            className="h-64 rounded-lg border border-border bg-surface"
+                            className="max-h-64 grow rounded-lg border border-border bg-surface"
                             viewportClassName={`p-2 ${CODE_TEXT} break-words whitespace-pre-wrap text-text`}
                         >
                             {from > 0 && '…'}
