@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import type { RuntimeMode } from '@adecore/agent-contracts';
+import type { ChatTurnLimit, RuntimeMode } from '@adecore/agent-contracts';
 import { isNotFound } from '@adecore/utils/errors';
 import { writeAtomic } from '@adecore/utils/fs';
 import { isRecord } from '@adecore/utils/record';
@@ -104,13 +104,24 @@ export async function writeThread(path: string, messages: readonly unknown[], na
     await writeAtomic(path, json, 0o600);
 }
 
-/* The end of every turn, whatever ended it; a stopped turn carries no error. */
-export function endTurn(host: BackendHost, controller: AbortController, failure: string | undefined): void {
+/** An error of the API that is a limit, so the turn ends on that limit and work that waits on it can pause instead of fail. */
+export class ApiLimitError extends Error {
+    readonly limit: ChatTurnLimit;
+
+    constructor(message: string, limit: ChatTurnLimit) {
+        super(message);
+        this.name = 'ApiLimitError';
+        this.limit = limit;
+    }
+}
+
+/* The end of every turn, whatever ended it; a stopped turn carries no error and no limit. */
+export function endTurn(host: BackendHost, controller: AbortController, failure: string | undefined, limit?: ChatTurnLimit): void {
     host.onEvent({
         type: 'turn.done',
         state: controller.signal.aborted ? 'aborted' : failure ? 'error' : 'done',
         costUsd: 0,
-        ...(failure && !controller.signal.aborted ? { error: failure } : {})
+        ...(failure && !controller.signal.aborted ? { error: failure, ...(limit === undefined ? {} : { limit }) } : {})
     });
 }
 

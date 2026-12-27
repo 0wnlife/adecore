@@ -1,9 +1,21 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import type { ModelSelection, RuntimeMode } from '@adecore/agent-contracts';
+import type { ChatTurnLimit, ModelSelection, RuntimeMode } from '@adecore/agent-contracts';
+import { asError } from '@adecore/utils/errors';
 import { z } from 'zod';
 import type { ApprovalDecision, BackendHost, BackendLaunch, ChatBackend, TurnInput } from '../backends/backend.ts';
-import { ApiTools, CONTINUE_MESSAGE, INTERRUPTED, apiInstructions, endTurn, readThread, writeThread, type ApiHostTools, type ToolRounds } from './api-chat.ts';
+import {
+    ApiLimitError,
+    ApiTools,
+    CONTINUE_MESSAGE,
+    INTERRUPTED,
+    apiInstructions,
+    endTurn,
+    readThread,
+    writeThread,
+    type ApiHostTools,
+    type ToolRounds
+} from './api-chat.ts';
 import { apiEffectiveMode, executeApiTool, type ExecuteApiTool } from './api-tools.ts';
 import { readChatCompletionsStream, type ChatCompletionsAnswer, type ChatCompletionsTokens } from './chat-completions-stream.ts';
 
@@ -108,8 +120,12 @@ export interface ChatCompletionsSpec {
     /** Read as each run starts, so a change holds from the next message. */
     toolRounds(): ToolRounds;
 
-    /** The error for a status that is not ok. Never build it from the body, which may quote the request and with it the key. */
-    httpError(status: number): Error;
+    /**
+     * The error for a status that is not ok. Never build it from the body, which may quote the request and with it the key.
+     * An `ApiLimitError` ends the turn on its limit. A 429 is often only a short rate limit, so look at what is left
+     * of the plan before you call it a usage limit.
+     */
+    httpError(status: number): Error | Promise<Error>;
 
     /** The tokens of every request that reported them, awaited before a stop can end the turn. */
     onUsage?(usage: ChatCompletionsUsage): Promise<void>;
@@ -216,6 +232,7 @@ export class ChatCompletionsBackend implements ChatBackend {
     private async run(input: TurnInput, controller: AbortController): Promise<void> {
         const { name } = this.spec;
         let failure: string | undefined;
+        let limit: ChatTurnLimit | undefined;
 
         try {
             this.messages.push({ role: 'user', content: [input.preamble, input.text].filter(Boolean).join('\n\n') });
@@ -250,6 +267,7 @@ export class ChatCompletionsBackend implements ChatBackend {
             throw new Error(`${name} reached ${rounds} tool rounds. Send another message to continue.`);
         } catch (error) {
             failure = this.sentenceOf(error) ?? this.spec.words.failed;
+            limit = error instanceof ApiLimitError ? error.limit : undefined;
         } finally {
             this.repairPendingTools();
 
@@ -260,7 +278,7 @@ export class ChatCompletionsBackend implements ChatBackend {
             }
 
             this.controller = null;
-            endTurn(this.host, controller, failure);
+            endTurn(this.host, controller, failure, limit);
         }
     }
 
@@ -306,7 +324,7 @@ export class ChatCompletionsBackend implements ChatBackend {
         });
 
         if (!response.ok) {
-            throw this.spec.httpError(response.status);
+            throw await this.refusalOf(response.status, signal);
         }
 
         if (!response.body) {
@@ -344,6 +362,20 @@ export class ChatCompletionsBackend implements ChatBackend {
         }
 
         return answer;
+    }
+
+    /* What the host makes of a status. It may ask the API for more first, which a stop does not wait for. */
+    private async refusalOf(status: number, signal: AbortSignal): Promise<Error> {
+        signal.throwIfAborted();
+        const stopped = Promise.withResolvers<never>();
+        const stop = (): void => stopped.reject(asError(signal.reason));
+        signal.addEventListener('abort', stop, { once: true });
+
+        try {
+            return await Promise.race([this.spec.httpError(status), stopped.promise]);
+        } finally {
+            signal.removeEventListener('abort', stop);
+        }
     }
 
     /* A crash may leave assistant calls without results; the ones that came stay and the rest read as interrupted. */

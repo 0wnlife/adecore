@@ -23,6 +23,7 @@ exports[`the public API . exports these names 1`] = `
 
 exports[`the public API ./chat exports these names 1`] = `
 [
+  "ApiLimitError",
   "AttachmentStore",
   "BookmarkStore",
   "COMPACT_ABOVE_BYTES",

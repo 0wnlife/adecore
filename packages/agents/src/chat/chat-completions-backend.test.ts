@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import type { RuntimeMode } from '@adecore/agent-contracts';
 import type { BackendEvent, BackendLaunch, TurnInput } from '../backends/backend.ts';
 import { EventLog } from '../testing/watch.ts';
-import type { ApiHostTools, ToolRounds } from './api-chat.ts';
+import { ApiLimitError, type ApiHostTools, type ToolRounds } from './api-chat.ts';
 import { API_TOOLS, type ExecuteApiTool } from './api-tools.ts';
 import { ChatCompletionsBackend, type ChatCompletionsSpec, type ChatCompletionsUsage } from './chat-completions-backend.ts';
 
@@ -42,6 +42,7 @@ function reply(text: string) {
 }
 
 interface RigOptions {
+    httpError?: ChatCompletionsSpec['httpError'];
     disconnected?: string;
     resume?: string;
     directory?: string;
@@ -91,7 +92,7 @@ async function rig(responses: Array<() => Response>, options: RigOptions = {}) {
         },
         supportsTools: () => true,
         toolRounds: () => state.rounds,
-        httpError: (status) => new Error(status === 401 ? 'Api rejected the API key.' : `Api request failed (HTTP ${status}).`),
+        httpError: options.httpError ?? ((status) => new Error(status === 401 ? 'Api rejected the API key.' : `Api request failed (HTTP ${status}).`)),
         onUsage: async (counted) => {
             usage.push(counted);
         },
@@ -341,6 +342,45 @@ describe('a chat on a chat completions API', () => {
 
         expect(await chat.until(isDone)).toMatchObject({ state: 'error', error: 'Api rejected the API key.' });
         expect(JSON.stringify(chat.events)).not.toContain('api-key');
+    });
+
+    test('a limit the host read behind a status ends the turn with that limit, and a status alone never does', async () => {
+        const limited = await rig([() => new Response('', { status: 429 })], {
+            httpError: async () => new ApiLimitError('Api reached the limit of the plan.', { kind: 'usage', resetsAt: 5000 })
+        });
+
+        await limited.backend.start();
+        limited.backend.sendTurn(turn);
+        expect(await limited.until(isDone)).toMatchObject({
+            state: 'error',
+            error: 'Api reached the limit of the plan.',
+            limit: { kind: 'usage', resetsAt: 5000 }
+        });
+
+        const busy = await rig([() => new Response('', { status: 429 })]);
+        await busy.backend.start();
+        busy.backend.sendTurn(turn);
+        expect(await busy.until(isDone)).not.toHaveProperty('limit');
+    });
+
+    test('a stop ends the turn at once while the host still reads what a status means', async () => {
+        const asked = Promise.withResolvers<void>();
+
+        const chat = await rig([() => new Response('', { status: 429 })], {
+            httpError: () => {
+                asked.resolve();
+
+                return new Promise<Error>(() => undefined);
+            }
+        });
+
+        await chat.backend.start();
+        chat.backend.sendTurn(turn);
+        await asked.promise;
+        chat.backend.interrupt();
+        const done = await chat.until(isDone);
+        expect(done).toMatchObject({ state: 'aborted' });
+        expect(done).not.toHaveProperty('limit');
     });
 
     test('a failure that names nothing of its own ends the turn with the words for it', async () => {
