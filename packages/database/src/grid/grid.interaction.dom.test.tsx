@@ -58,6 +58,15 @@ describe('DataGrid in a DOM', () => {
     let mounted: Mounted;
     let client: ReturnType<typeof clientOver>;
 
+    test('tells once that a cell editor opened and once that it closed', async () => {
+        const told: boolean[] = [];
+        await mounted.rerender(<DataGrid label="Rows" columns={columns} rows={rows} editable onEditingChange={(editing) => told.push(editing)} />);
+        await doubleClick(findAll('[role=gridcell]')[1]!);
+        await press(find('[role=gridcell] input'), 'Escape');
+
+        expect(told).toEqual([true, false]);
+    });
+
     beforeEach(async () => {
         client = clientOver(fakeDatabaseTransport({ databases: {} }));
         mounted = await mount(<DataGrid label="Customers" columns={columns} rows={rows} />, { client });

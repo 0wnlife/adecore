@@ -5,7 +5,6 @@ import {
     describeKey,
     emptyPending,
     hasRowChanges,
-    isPendingEmpty,
     markDeleted,
     pendingCount,
     removeInsert,
@@ -60,7 +59,7 @@ describe('setEdit', () => {
         const edited = setEdit(emptyPending, 0, 'name', 'Augusta', 'Ada');
         const back = setEdit(edited, 0, 'name', 'Ada', 'Ada');
         expect(back.edits).toEqual({});
-        expect(isPendingEmpty(back)).toBe(true);
+        expect(pendingCount(back)).toBe(0);
     });
 
     test('a preview is never equal to an edit, since the whole value is unknown', () => {
@@ -98,13 +97,12 @@ describe('inserts and deletes', () => {
 
     test('reverting a row takes back its edits and its deletion', () => {
         const pending = revertRow(markDeleted(setEdit(emptyPending, 0, 'name', 'A', 'Ada'), [0]), 0);
-        expect(isPendingEmpty(pending)).toBe(true);
+        expect(pendingCount(pending)).toBe(0);
     });
 
     test('counts every kind of change', () => {
         const pending = markDeleted(addInsertWith(setEdit(emptyPending, 0, 'name', 'A', 'Ada'), {}), [1]);
         expect(pendingCount(pending)).toBe(3);
-        expect(isPendingEmpty(pending)).toBe(false);
     });
 });
 

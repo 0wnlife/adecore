@@ -31,7 +31,7 @@ import { loadWholeCells, previewsNotice } from '../grid/whole-cells.ts';
 import type { NumberNotation } from '../number-notation.ts';
 import type { EditValue, Value } from '../protocol/index.ts';
 import { isNumericKind } from '../sql.ts';
-import { useStableCallback } from '../use-stable-callback.ts';
+import { useReportDirty } from '../use-report-dirty.ts';
 import { ValueEditor } from '../value/ValueEditor.tsx';
 
 interface RecordViewProps {
@@ -52,6 +52,10 @@ interface RecordViewProps {
     onFocusedCellChange?(cell: FocusedCell): void;
     /* A field started or stopped holding text that `onCommit` has not had. */
     onEditingChange?(editing: boolean): void;
+    /* Told for each field that is opened up, once it holds a draft that is not applied and once it no longer does. */
+    onDraftChange?(dirty: boolean): void;
+    /* The same for the row shown wherever it stands, while the key of a row names its place in the page. Without it, that place. */
+    rowIdentity?: string;
     onFollow?(cell: FocusedCell): void;
     canFollow?(cell: FocusedCell): boolean;
     onClose(): void;
@@ -111,6 +115,8 @@ export function RecordView({
     onNotice,
     onFocusedCellChange,
     onEditingChange,
+    onDraftChange,
+    rowIdentity,
     onFollow,
     canFollow,
     onClose,
@@ -140,14 +146,7 @@ export function RecordView({
         setEditing(null);
     }
 
-    const isEditing = editing !== null && editing.draft !== editing.initial;
-    const tellEditing = useStableCallback((now: boolean) => onEditingChange?.(now));
-
-    useEffect(() => {
-        tellEditing(isEditing);
-
-        return () => tellEditing(false);
-    }, [isEditing, tellEditing]);
+    useReportDirty(editing !== null && editing.draft !== editing.initial, onEditingChange);
 
     const canEdit = (target: GridRow, column: number): boolean =>
         editable && target.locked !== true && target.state !== 'deleted' && columns[column]?.readOnly !== true;
@@ -364,13 +363,14 @@ export function RecordView({
                                     </span>
                                     {expanded ? (
                                         <WholeValue
-                                            key={`${row.key}:${position}`}
+                                            key={`${rowIdentity ?? row.key}:${position}`}
                                             row={row}
                                             column={position}
                                             columns={columns}
                                             editable={editableField}
                                             loadValue={loadValue}
                                             onCommit={(value) => commitValue(row, position, value)}
+                                            onDirtyChange={onDraftChange}
                                         />
                                     ) : enumType !== null ? (
                                         <EnumPicker
@@ -447,7 +447,8 @@ function WholeValue({
     columns,
     editable,
     loadValue,
-    onCommit
+    onCommit,
+    onDirtyChange
 }: {
     row: GridRow;
     column: number;
@@ -455,13 +456,15 @@ function WholeValue({
     editable: boolean;
     loadValue?(rowKey: string, column: number): Promise<Value | undefined>;
     onCommit(value: EditValue): void;
+    onDirtyChange?(dirty: boolean): void;
 }) {
     const { t } = useTranslation('database');
     const cell = row.cells[column] ?? null;
     const known = wholeValueOf(cell);
-    const [fetched, setFetched] = useState<{ cell: unknown; value: Value | undefined } | null>(null);
-    const value = known ?? (fetched !== null && fetched.cell === cell ? fetched.value : undefined);
-    const waiting = known === undefined && (fetched === null || fetched.cell !== cell);
+    const [fetched, setFetched] = useState<{ value: Value | undefined } | null>(null);
+    // A page that loads again brings a new preview of the same cell. The value it had stays until the new one is there, and a draft with it.
+    const value = known ?? fetched?.value;
+    const waiting = known === undefined && fetched === null;
 
     useEffect(() => {
         if (known !== undefined || loadValue === undefined) {
@@ -472,7 +475,7 @@ function WholeValue({
 
         void loadValue(row.key, column).then((whole) => {
             if (live) {
-                setFetched({ cell, value: whole });
+                setFetched({ value: whole });
             }
         });
 
@@ -484,7 +487,7 @@ function WholeValue({
     return (
         <div className="flex h-72 min-h-0 flex-col overflow-hidden rounded-md border border-border bg-surface">
             {value !== undefined ? (
-                <ValueEditor column={columns[column]!} value={value} editable={editable} onCommit={onCommit} />
+                <ValueEditor column={columns[column]!} value={value} editable={editable} onCommit={onCommit} onDirtyChange={onDirtyChange} />
             ) : (
                 <div className="grid min-h-0 grow place-items-center text-xs text-text-muted">
                     {waiting && loadValue !== undefined ? <Spinner size={14} label={t('value.loading')} /> : t('value.notLoaded')}

@@ -18,10 +18,6 @@ export interface PendingChanges {
 
 export const emptyPending: PendingChanges = { edits: {}, inserts: [], deletes: new Set() };
 
-export function isPendingEmpty(pending: PendingChanges): boolean {
-    return Object.keys(pending.edits).length === 0 && pending.inserts.length === 0 && pending.deletes.size === 0;
-}
-
 /* How many row changes a submit sends: an edited row that is also deleted counts once, as the delete. */
 export function pendingCount(pending: PendingChanges): number {
     return Object.keys(pending.edits).filter((row) => !pending.deletes.has(Number(row))).length + pending.inserts.length + pending.deletes.size;

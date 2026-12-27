@@ -43,6 +43,7 @@ import type { CopyFormat, GridSelection, SelectionAction } from '../selection-ac
 import type { SqlTarget } from '../sql.ts';
 import { useDatabaseResources } from '../use-database-resources.ts';
 import { usePopupPress } from '../use-popup-press.ts';
+import { useReportDirty } from '../use-report-dirty.ts';
 import { useStableCallback } from '../use-stable-callback.ts';
 import { blockSize, type RangeBlock } from './aggregates.ts';
 import { cellIdOf } from './cell-id.ts';
@@ -317,14 +318,7 @@ export function DataGrid({
         setEditing(null);
     }
 
-    const isEditing = editing !== null;
-    const tellEditing = useStableCallback((now: boolean) => onEditingChange?.(now));
-
-    useEffect(() => {
-        tellEditing(isEditing);
-
-        return () => tellEditing(false);
-    }, [isEditing, tellEditing]);
+    useReportDirty(editing !== null, onEditingChange);
 
     const headerId = (column: number): string => `${gridId}-h-${column}`;
 

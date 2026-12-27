@@ -183,6 +183,77 @@ describe('a table that changes outside the view', () => {
         expect(reads()).toBe(before);
     });
 
+    describe('with text typed in a field that is opened up', () => {
+        // Two rows that read the same, so only their keys tell them apart.
+        const longRows = (...ids: number[]): void =>
+            recorded.respond('rows', () => ({
+                columns: [
+                    { name: 'id', type: 'INTEGER', kind: 'integer' },
+                    { name: 'name', type: 'TEXT', kind: 'text' }
+                ],
+                rows: ids.map((id) => [id, 'one\ntwo']),
+                hasMore: false,
+                elapsedMs: 0
+            }));
+
+        const editor = (): HTMLTextAreaElement => find('[role=group][aria-label="Fields of customers"] textarea') as HTMLTextAreaElement;
+
+        beforeEach(async () => {
+            recorded.respond('apply', ({ changes }) => ({ affected: changes.length }));
+            longRows(1, 2);
+            await click(byLabel('Refresh'));
+            await waitFor(() => expect(findAll('[role=gridcell]').some((cell) => cell.textContent!.includes('two'))).toBe(true));
+            await click(byLabel('Record view'));
+            await click(byLabel('Show full value'));
+            await type(editor(), 'mine');
+        });
+
+        test('keeps it when the shape changes, and asks before a reload throws it away', async () => {
+            const before = reads();
+            await shapeChanged();
+            expect(editor().value).toBe('mine');
+            expect(reads()).toBe(before);
+
+            await click(byText('button', 'Reload'));
+            expect(find('[role=dialog]').textContent).toContain('Discard your edit?');
+            expect(reads()).toBe(before);
+        });
+
+        test('keeps it in a value that was cut off while a submit of another edit loads the page again', async () => {
+            recorded.respond('rows', () => ({
+                columns: [
+                    { name: 'id', type: 'INTEGER', kind: 'integer' },
+                    { name: 'name', type: 'TEXT', kind: 'text' }
+                ],
+                rows: [
+                    [1, { kind: 'longText', preview: 'one', length: 5000 }],
+                    [2, 'Linus']
+                ],
+                hasMore: false,
+                elapsedMs: 0
+            }));
+            recorded.respond('cell', () => ({ value: 'one and all' }));
+            await click(byLabel('Refresh'));
+            await click(byText('[role=dialog] button', 'Discard and reload'));
+            await waitFor(() => expect(editor().value).toBe('one and all'));
+            await edit('Linus', 'Grace');
+            await type(editor(), 'mine');
+            const before = reads();
+            await submit();
+            await waitFor(() => expect(reads()).toBe(before + 1));
+            await waitFor(() => expect(cellWith('Linus')).toBeDefined());
+
+            expect(editor().value).toBe('mine');
+        });
+
+        test('never hands it to another row that comes to stand in its place', async () => {
+            await click(byLabel('Refresh'));
+            longRows(2, 1);
+            await click(byText('[role=dialog] button', 'Discard and reload'));
+            await waitFor(() => expect(editor().value).toBe('one\ntwo'));
+        });
+    });
+
     describe('with an edit in a cell somebody else changed too', () => {
         // What another session did to the first row while its page stood here.
         const theirs = (name: string): void => recorded.respond('cell', ({ key }) => ({ value: key.id === 1 ? name : 'Linus' }));

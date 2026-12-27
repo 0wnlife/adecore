@@ -70,7 +70,6 @@ import {
     dropEdits,
     emptyPending,
     hasRowChanges,
-    isPendingEmpty,
     markDeleted,
     pendingCount,
     removeInsert,
@@ -188,6 +187,8 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
     const insertedBefore = useRef(0);
     // Counts what throws the pending changes away, so a submit that is still checking them stops.
     const discards = useRef(0);
+    // Fields of the record view that hold a draft nobody applied, which is in no pending change yet either.
+    const [openDrafts, setOpenDrafts] = useState(0);
     // Text that is still being typed is in no pending change yet.
     const typing = useRef({ grid: false, record: false });
     const engine = connection.config.engine;
@@ -264,6 +265,9 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
         [loaded, structure, pending, loadedOffset]
     );
 
+    const changeCount = pendingCount(pending);
+    const unsaved = changeCount + openDrafts;
+
     const transfer = useTableTransfer({
         client,
         session,
@@ -277,7 +281,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
             setCounted(null);
 
             // The grid took edits while the file was picked and read, and a reload would move the rows under them.
-            if (isPendingEmpty(pending)) {
+            if (unsaved === 0) {
                 rowsLoad.reload();
             } else {
                 setOutside((now) => addOutsideChange(now, 'rows', { table }, Date.now()));
@@ -298,13 +302,15 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
                       )
     });
 
-    const changeCount = pendingCount(pending);
     const sorts = useMemo(() => sortsOf(chips), [chips]);
     const commandColumns = useMemo((): CommandColumn[] => columns.map((column) => ({ name: column.name, type: column.type })), [columns]);
     const rowByKey = useMemo(() => new Map(rows.map((row) => [row.key, row])), [rows]);
     // The record view shows the row of the focused cell, or the first row before a cell has the focus.
     const focusedIndex = focus === null ? -1 : rows.findIndex((row) => row.key === focus.rowKey);
     const recordIndex = focusedIndex >= 0 ? focusedIndex : rows.length > 0 ? 0 : -1;
+
+    const recordRow = recordIndex < 0 ? null : parseRowKey(rows[recordIndex]!.key);
+    const recordKey = structure === null || loaded === null || recordRow?.kind !== 'loaded' ? null : rowKeyOf(structure, loaded, recordRow.index);
 
     const selectionFigures = useMemo(
         () =>
@@ -328,7 +334,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
             return;
         }
 
-        if (isPendingEmpty(pending) && !typing.current.grid && !typing.current.record) {
+        if (unsaved === 0 && !typing.current.grid && !typing.current.record) {
             setCounted(null);
             setOutside(null);
             setUpdated(change.by === undefined ? null : { name: change.by.name, at: Date.now() });
@@ -343,14 +349,14 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
         setCounted(null);
 
         // A page on its way may have been read before the change, and there is nothing on screen yet to keep in place.
-        if (rowsLoad.loading && isPendingEmpty(pending)) {
+        if (rowsLoad.loading && unsaved === 0) {
             rowsLoad.reload();
         } else {
             setOutside((now) => addOutsideChange(now, 'rows', change, Date.now()));
         }
     });
 
-    useReportDirty(changeCount > 0, onDirtyChange);
+    useReportDirty(unsaved > 0, onDirtyChange);
 
     useEffect(() => {
         const controller = new AbortController();
@@ -378,7 +384,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
 
     /* Anything that replaces the page asks first when it would throw pending changes away. */
     const guard = (action: () => void, reloads = false): void => {
-        if (isPendingEmpty(pending)) {
+        if (unsaved === 0) {
             action();
         } else {
             setDiscard({
@@ -864,7 +870,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
                     onKeepMine={() => settleConflict(pending)}
                 />
             )}
-            {outside !== null && conflict === undefined && <OutsideBanner change={outside} edits={changeCount} onReload={refresh} />}
+            {outside !== null && conflict === undefined && <OutsideBanner change={outside} edits={unsaved} onReload={refresh} />}
             {transfer.notice !== null && <TransferBanner notice={transfer.notice} onCancel={transfer.cancelExport} onDismiss={transfer.dismiss} />}
             {loaded === null ? (
                 <PanelEmpty busy={notice === null}>{notice === null ? t('table.loading') : t('table.notLoaded')}</PanelEmpty>
@@ -883,6 +889,8 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
                                 columns={columns}
                                 rows={rows}
                                 index={recordIndex}
+                                rowIdentity={recordKey === null ? undefined : JSON.stringify(recordKey)}
+                                onDraftChange={(dirty) => setOpenDrafts((now) => now + (dirty ? 1 : -1))}
                                 onIndexChange={changeRecordIndex}
                                 focusedColumn={focus !== null && focusedIndex === recordIndex ? focus.column : null}
                                 editable={editable}
@@ -976,7 +984,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
             <PromptDialog
                 open={discard !== null}
                 danger
-                title={t('table.discard.title', { count: changeCount, formatted: formatNumber(changeCount) })}
+                title={t('table.discard.title', { count: unsaved, formatted: formatNumber(unsaved) })}
                 description={t(discard?.reloads === true ? 'table.discard.reloadDescription' : 'table.discard.description')}
                 confirmLabel={t(discard?.reloads === true ? 'table.discard.reloadConfirm' : 'table.discard.confirm')}
                 onConfirm={() => {

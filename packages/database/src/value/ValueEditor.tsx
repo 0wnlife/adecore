@@ -21,6 +21,7 @@ import { useTranslation } from 'react-i18next';
 import { CODE_TEXT } from '../code-text.ts';
 import type { GridColumn } from '../grid/types.ts';
 import type { EditValue, Value } from '../protocol/index.ts';
+import { useReportDirty } from '../use-report-dirty.ts';
 import { editValueOf, sameDraft, sameSource, sourceOf, type Draft, type DraftProblem } from './draft.ts';
 import { hexDumpLines, parseHex } from './hex.ts';
 import { renderView, sizeOf, viewsOf, type Rendered, type ViewId } from './views.ts';
@@ -35,9 +36,11 @@ interface ValueEditorProps {
     value: Value;
     editable: boolean;
     onCommit?(value: EditValue): void;
+    /* The editor started or stopped holding a draft that is not applied. */
+    onDirtyChange?(dirty: boolean): void;
 }
 
-export function ValueEditor({ column, value, editable, onCommit }: ValueEditorProps) {
+export function ValueEditor({ column, value, editable, onCommit, onDirtyChange }: ValueEditorProps) {
     const { t } = useTranslation('database');
     const { name, type, kind } = column;
     const source = useMemo(() => sourceOf({ name, type, kind }, value), [name, type, kind, value]);
@@ -58,6 +61,7 @@ export function ValueEditor({ column, value, editable, onCommit }: ValueEditorPr
     const views = viewsOf(source, draft);
     const view = choice !== null && views.includes(choice) ? choice : views[0]!;
     const dirty = !sameDraft(draft, source.original);
+    useReportDirty(dirty, onDirtyChange);
     const rendered = useMemo(() => (view === 'text' ? null : renderView(view, draft)), [view, draft]);
     const hex = source.binary && draft.mode === 'value' ? parseHex(draft.text) : null;
     const shownProblem: DraftProblem | null = problem ?? (hex !== null && !hex.ok ? { kind: 'hex', problem: hex.problem } : null);
