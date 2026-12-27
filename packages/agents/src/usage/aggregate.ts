@@ -50,12 +50,12 @@ function slotOf(format: Intl.DateTimeFormat, timestampMs: number, resolution: Us
     return resolution === 'hour' ? `${day}T${at('hour')}` : day;
 }
 
-function emptyTotals(): UsageTotals {
+export function emptyTotals(): UsageTotals {
     return { ...EMPTY_TOTALS };
 }
 
-/* Adds to a sum of this module's own; `addTotals` makes a new one for every record. */
-function addInto(sum: UsageTotals, totals: UsageTotals): void {
+/* Adds to a sum the caller made itself; `addTotals` makes a new one for every record. */
+export function addInto(sum: UsageTotals, totals: UsageTotals): void {
     sum.calls += totals.calls;
     sum.input += totals.input;
     sum.cacheRead += totals.cacheRead;
@@ -106,7 +106,7 @@ function slotReader({ timeZone, resolution, from, to }: UsageSummaryPayload): (t
 }
 
 /* A price holds for a model and tier on one day, since the review alias goes by the date. */
-function priceReader(prices: PriceBook): (record: UsageRecord) => PriceLookup {
+export function priceReader(prices: PriceBook): (record: UsageRecord) => PriceLookup {
     const days = new Map<number, Map<string, PriceLookup>>();
 
     return ({ model, serviceTier, timestampMs }) => {

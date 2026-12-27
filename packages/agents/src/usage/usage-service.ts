@@ -9,6 +9,7 @@ import type { KnownProject } from './projects.ts';
 import type { UsageRecord } from './record.ts';
 import type { UsageRootPath } from './roots.ts';
 import { UsageScanner, type ScanReport, type UsageScannerOptions } from './scanner.ts';
+import { indexBySession, sumSessions, type SessionIndex, type SessionUsage, type UsageSession } from './session-usage.ts';
 
 /* A scan this fresh answers the question the page is asking, so nothing is opened for it. */
 const SCAN_TTL_MS = 60_000;
@@ -61,6 +62,7 @@ export class UsageService {
     private readonly followers = new Set<string>();
     private report: ScanReport = EMPTY_SCAN;
     private failed = false;
+    private bySession: { from: readonly UsageRecord[]; index: SessionIndex } | null = null;
     private inFlight: Promise<void> | null = null;
     private timer: ReturnType<typeof setInterval> | null = null;
 
@@ -95,9 +97,7 @@ export class UsageService {
     }
 
     async summary(payload: UsageSummaryPayload): Promise<UsageSummaryResult> {
-        if (Date.now() - this.report.at > SCAN_TTL_MS) {
-            await this.rescan();
-        }
+        await this.fresh();
 
         const records = this.scanner.records();
         const { buckets, models, projects, sessions } = await aggregate(records, payload, this.prices, await this.knownProjects());
@@ -126,10 +126,31 @@ export class UsageService {
         };
     }
 
+    /*
+     * What each of these sessions spent since it began, in the order asked for; one nothing was counted for is left out.
+     * The records are laid out by session once per change of the history, so a call costs only the sessions it names.
+     */
+    async sessions(asked: readonly UsageSession[]): Promise<SessionUsage[]> {
+        await this.fresh();
+        const records = this.scanner.records();
+
+        if (this.bySession?.from !== records) {
+            this.bySession = { from: records, index: indexBySession(records, this.scanner.parents()) };
+        }
+
+        return sumSessions(asked, this.bySession.index, this.prices);
+    }
+
     stop(): void {
         if (this.timer !== null) {
             clearInterval(this.timer);
             this.timer = null;
+        }
+    }
+
+    private async fresh(): Promise<void> {
+        if (Date.now() - this.report.at > SCAN_TTL_MS) {
+            await this.rescan();
         }
     }
 

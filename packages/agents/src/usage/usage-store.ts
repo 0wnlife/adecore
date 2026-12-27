@@ -7,7 +7,7 @@ import { removeFile, writeAtomic } from '@adecore/utils/fs';
 import { errorText } from '../error-text.ts';
 import { applyEntry, decodeHistory, encodeEntry, encodeHeader, type FileUsage, type HistoryEntry } from './history-file.ts';
 import { decodeIndex } from './index-file.ts';
-import { foldByKey, type UsageRecord } from './record.ts';
+import { foldByKey, sessionKey, type UsageRecord } from './record.ts';
 import { decodeState, encodeState, type ScanState } from './scan-state.ts';
 
 const HISTORY_FILE = 'history.jsonl';
@@ -113,6 +113,21 @@ export class UsageStore {
         this.folded = foldByKey(all);
 
         return this.folded;
+    }
+
+    /* The session that spawned each session that was spawned, both as `sessionKey`. */
+    parents(): ReadonlyMap<string, string> {
+        const parents = new Map<string, string>();
+
+        for (const { provider, records, tail, parentId } of this.usage.values()) {
+            const own = records[0] ?? tail[0];
+
+            if (parentId !== undefined && own !== undefined) {
+                parents.set(sessionKey(provider, own.sessionId), sessionKey(provider, parentId));
+            }
+        }
+
+        return parents;
     }
 
     /* A transcript read from the start: what it counts now replaces what it counted. */

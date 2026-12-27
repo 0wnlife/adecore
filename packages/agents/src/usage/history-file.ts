@@ -11,6 +11,8 @@ export interface FileUsage {
     records: UsageRecord[];
     /* What the line still being written at the end of the transcript says; replaced on every read of it. */
     tail: UsageRecord[];
+    /* The session that spawned the one this transcript belongs to; absent for one a person started. */
+    parentId?: string;
 }
 
 /*
@@ -44,6 +46,8 @@ interface EntryLine {
     a: string[];
     r: RecordRow[];
     t: RecordRow[];
+    /* The session that spawned this one. */
+    u?: string;
 }
 
 export function encodeHeader(header: HistoryHeader): string {
@@ -55,7 +59,18 @@ export function encodeEntry(entry: HistoryEntry): string {
     const rows = entry.usage.records.map((record) => writer.row(record));
     const tail = entry.usage.tail.map((record) => writer.row(record));
     const { models, sessions, folders, accounts } = writer.tables;
-    const line: EntryLine = { p: entry.path, k: entry.usage.provider, op: entry.op, m: models, s: sessions, f: folders, a: accounts, r: rows, t: tail };
+    const line: EntryLine = {
+        p: entry.path,
+        k: entry.usage.provider,
+        op: entry.op,
+        m: models,
+        s: sessions,
+        f: folders,
+        a: accounts,
+        r: rows,
+        t: tail,
+        ...(entry.usage.parentId === undefined ? {} : { u: entry.usage.parentId })
+    };
 
     return `${JSON.stringify(line)}\n`;
 }
@@ -86,7 +101,7 @@ function decodeEntry(text: string): HistoryEntry | null {
         return null;
     }
 
-    return { path: line.p, op: line.op, usage: { provider, records, tail } };
+    return { path: line.p, op: line.op, usage: { provider, records, tail, ...(typeof line.u === 'string' ? { parentId: line.u } : {}) } };
 }
 
 function previousUsage(usage: ReadonlyMap<string, FileUsage>, entry: HistoryEntry): FileUsage | undefined {
@@ -105,7 +120,7 @@ export function applyEntry(usage: Map<string, FileUsage>, entry: HistoryEntry): 
         return;
     }
 
-    usage.set(entry.path, { provider: known.provider, records: foldByKey([...known.records, ...entry.usage.records]), tail: entry.usage.tail });
+    usage.set(entry.path, { ...known, records: foldByKey([...known.records, ...entry.usage.records]), tail: entry.usage.tail });
 }
 
 interface DecodedHistory {

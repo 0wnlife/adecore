@@ -5,6 +5,7 @@ import type { UsageProvider, UsageRoot } from '@adecore/agent-contracts';
 import { isNotFound } from '@adecore/utils/errors';
 import { errorText } from '../error-text.ts';
 import { readBytes } from './file-bytes.ts';
+import type { FileUsage } from './history-file.ts';
 import { claudeMightCarryUsage, parseClaudeLine } from './readers/claude.ts';
 import { codexMightCarryUsage, createCodexState, parseCodexLine, type CodexParserState } from './readers/codex.ts';
 import { GROK_USAGE_FILE, parseGrokUsage } from './readers/grok.ts';
@@ -15,7 +16,7 @@ import type { ScanState } from './scan-state.ts';
 import { UsageStore } from './usage-store.ts';
 
 const HASH_CHUNK_BYTES = 65536;
-const CODEX_PARSER_VERSION = 3;
+const CODEX_PARSER_VERSION = 4;
 const NEWLINE = 0x0a;
 
 async function hashPrefix(path: string, length: number, hash: Hash): Promise<Hash> {
@@ -423,6 +424,11 @@ export class UsageScanner {
         return this.store.records();
     }
 
+    /* The session that spawned each session that was spawned, as `UsageStore.parents` gives it. */
+    parents(): ReadonlyMap<string, string> {
+        return this.store.parents();
+    }
+
     private async readFileInto(path: string, key: string, provider: UsageProvider, accountOf: AccountOf, format: UsageRootPath['format']): Promise<boolean> {
         const info = await stat(path);
         const compressed = keyOf(path, provider) !== path;
@@ -459,7 +465,13 @@ export class UsageScanner {
         const hash = grown === null || prefix === null ? createHash('sha256') : prefix;
         const from = grown?.offset ?? 0;
         const parsed = await parseLines(readBytes(path, from, compressed), hash, provider, from, grown?.codex ?? null, format);
-        const usage = { provider, records: withAccount(parsed.records, accountOf), tail: withAccount(parsed.tail, accountOf) };
+
+        const usage: FileUsage = {
+            provider,
+            records: withAccount(parsed.records, accountOf),
+            tail: withAccount(parsed.tail, accountOf),
+            ...(parsed.codex?.parentId === undefined ? {} : { parentId: parsed.codex.parentId })
+        };
 
         const state: ScanState = {
             provider,

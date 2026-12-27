@@ -10,6 +10,24 @@ The scanner reads Grok's per-session `usage.json` under `$GROK_HOME/sessions/` (
 
 Codex moves a session it archives to `archived_sessions/` beside `sessions/`. The scanner reads both and counts a file that moved once. It also follows a linked folder inside a transcript folder, except into a folder it reads anyway, such as the sessions of another account.
 
+## Sessions
+
+`UsageService.sessions(asked)` gives what each session spent since it began, over any number of days and resumes. Each `UsageSession` in `asked` is a `provider` with the CLI's own `sessionId`, which a chat keeps.
+
+```ts
+const [spent] = await usage.sessions([{ provider: 'claude', sessionId }]);
+
+if (spent !== undefined) {
+    show(spent.costUsd, spent.partial, spent.totals, spent.models);
+}
+```
+
+The answer is a `SessionUsage` per session, in the order asked for, with a `SessionModelUsage` for every model it used. A session nothing was counted for is left out. `costUsd` is `null` when no call has a known price. `partial` is true when some calls have one and others do not, so the session cost at least `costUsd`.
+
+A session includes its subagents. Codex gives each one a session of its own, which counts for every session above it, so adding up a session and its subagent counts the subagent twice. A fork a person made stands alone. A message that two transcripts hold counts once, for the one that was read first.
+
+The numbers are at most a minute old, like those of a summary. The service lays the calls out by session once after a scan found something new, so ask for all sessions of a list in one call.
+
 ## Prices
 
 Prices come from LiteLLM's price table at `LITELLM_URL`, or from the bundled snapshot `@adecore/agents/usage/prices-snapshot.json` when that cannot be fetched. Dollars convert to euros at the ECB reference rate from the Frankfurter API.
