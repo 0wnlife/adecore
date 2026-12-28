@@ -141,7 +141,7 @@ export function Row({ row, chatId, latestCard, toggleGroup, toggleCall, toggleTu
                 />
             );
         case 'todos':
-            return <TodosRow todos={row.todos} running={row.running} expanded={row.expanded} onToggle={() => toggleGroup(row.toggleId)} />;
+            return <TodosRow id={row.id} todos={row.todos} running={row.running} expanded={row.expanded} onToggle={() => toggleGroup(row.toggleId)} />;
         case 'subagent':
             return <SubagentBranchRow chatId={chatId} branch={row} onToggle={toggleSubagent} onOpenConversation={openConversation} />;
         case 'turn-fold':

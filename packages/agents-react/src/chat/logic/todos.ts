@@ -1,5 +1,6 @@
 import type { ChatToolItem } from '@adecore/agent-contracts';
 import { isRecord } from '@adecore/utils/record';
+import type { ChatThreadItem } from '../../chat-sink';
 import type { TodoItem } from '../../host/timeline-row';
 
 function stateOf(status: unknown): TodoItem['state'] {
@@ -23,6 +24,29 @@ export function todosOf(tool: ChatToolItem): TodoItem[] | null {
     );
 
     return todos.length === 0 && written.length > 0 ? null : todos;
+}
+
+interface TodoList {
+    /* The call that began the list, which its row goes by. */
+    tool: ChatToolItem;
+    todos: TodoItem[];
+}
+
+/*
+ * The one list of a turn: where the agent began it, as its last update left it. An agent sends the whole list at every
+ * change, so a row for each would repeat it. Null for a turn without a list, or with one the agent cleared.
+ */
+export function todoListOf(turnItems: readonly ChatThreadItem[]): TodoList | null {
+    const updates = turnItems.flatMap((item) => {
+        const todos = item.kind === 'tool' && !item.parentToolUseId ? todosOf(item) : null;
+
+        return item.kind === 'tool' && todos !== null ? [{ tool: item, todos }] : [];
+    });
+
+    const tool = updates.find((update) => update.todos.length > 0)?.tool;
+    const todos = updates.at(-1)?.todos ?? [];
+
+    return tool === undefined || todos.length === 0 ? null : { tool, todos };
 }
 
 // A list up to this long shows whole.

@@ -4,7 +4,7 @@ import type { ChatThreadItem } from '../../chat-sink';
 import type { TimelineRow, TodoItem } from '../../host/timeline-row';
 import { deriveTimelineRows } from './timeline';
 import { messageTextOf } from './timeline-copy';
-import { shortTodos, todosOf } from './todos';
+import { shortTodos, todoListOf, todosOf } from './todos';
 
 const options = { expandedGroups: new Set<string>(), expandedTurns: new Set<string>(), expandedSubagents: new Set<string>(), activeTurnId: null };
 
@@ -157,5 +157,23 @@ describe('shortTodos', () => {
     test('leaves a short list whole, and one that is all done', () => {
         expect(shown(list('done', 'active', 'open', 'open', 'open', 'open'))).toBeNull();
         expect(shown(list(...Array<'done'>(12).fill('done')))).toBeNull();
+    });
+});
+
+describe('the list a turn has', () => {
+    test('goes by the call that began it and says what the last update says', () => {
+        const items = [plan('empty', []), plan('p1', ['> Parse', '- Test']), answer, plan('p2', ['x Parse', '> Test'])];
+
+        expect(todoListOf(items)).toMatchObject({
+            tool: { id: 'p1' },
+            todos: [
+                { text: 'Parse', state: 'done' },
+                { text: 'Test', state: 'active' }
+            ]
+        });
+    });
+
+    test('is none once the agent cleared it', () => {
+        expect(todoListOf([plan('p1', ['> Parse']), plan('p2', [])])).toBeNull();
     });
 });

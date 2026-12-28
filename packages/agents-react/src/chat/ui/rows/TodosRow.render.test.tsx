@@ -4,6 +4,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { TodoItem } from '../../../host/timeline-row';
 import { lendPage } from '../../../page-globals.fixture.test';
+import { FindRevealContext } from '../find-reveal';
 import { TodosRow } from './TodosRow';
 
 interface Drawn {
@@ -14,16 +15,22 @@ interface Drawn {
 
 async function draw(
     todos: TodoItem[],
-    props: { running?: boolean; expanded?: boolean; onToggle?(): void },
+    props: { running?: boolean; finds?: boolean; expanded?: boolean; onToggle?(): void },
     look: (drawn: Drawn) => void | Promise<void>
 ): Promise<void> {
     const page = createPage();
     const restoreGlobals = lendPage(page);
     const root = createRoot(page.host);
-    const { running = false, expanded = true, onToggle = () => undefined } = props;
+    const { running = false, finds = false, expanded = true, onToggle = () => undefined } = props;
 
     try {
-        await act(async () => root.render(<TodosRow todos={todos} running={running} expanded={expanded} onToggle={onToggle} />));
+        await act(async () =>
+            root.render(
+                <FindRevealContext value={finds ? { itemId: 'list', field: 'output' } : null}>
+                    <TodosRow id="list" todos={todos} running={running} expanded={expanded} onToggle={onToggle} />
+                </FindRevealContext>
+            )
+        );
 
         await look({
             host: page.host,
@@ -77,4 +84,7 @@ test('a long list opens whole from either of its folds', async () => {
         await press('last fold');
         expect(lines()).toHaveLength(14);
     });
+
+    // A hit may be in a step that is folded away.
+    await draw(long, { running: true, finds: true }, ({ lines }) => expect(lines()).toHaveLength(14));
 });

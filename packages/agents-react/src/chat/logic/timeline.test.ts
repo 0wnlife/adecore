@@ -1262,6 +1262,24 @@ describe('the closing answer of a settled turn', () => {
         expect(visible([tool('r1', 'Read', {}), reply('a1', 'The fix is ready.'), question])).toEqual(['u1', 'fold-t1', 'a1']);
     });
 
+    test('a question draws no line and counts no step for the call that put it, and that call alone', () => {
+        const question: ChatThreadItem = {
+            id: 'q1',
+            kind: 'question',
+            createdAt: 3000,
+            turnId: 't1',
+            requestId: 'r',
+            questions: [{ id: '0', header: 'Next', question: 'Ship it?', choices: [], multiSelect: false }],
+            answers: { '0': 'Yes' },
+            state: 'answered'
+        };
+        const ask = tool('ask', 'AskUserQuestion', {});
+
+        expect(visible([ask, question])).toEqual(visible([question]));
+        // A question that never reached the person leaves its call as the only trace.
+        expect(visible([ask, reply('a1', 'No answer.')])).toContain('fold-t1');
+    });
+
     test('stays in sight above a steer that came after it', () => {
         const steer: ChatThreadItem = { id: 'u2', kind: 'user', createdAt: 3000, turnId: 't1', text: 'also check the docs' };
         expect(visible([tool('r1', 'Read', {}), reply('a1', 'The fix is ready.'), steer, tool('r2', 'Read', {}), reply('a2', 'The docs are fine.')])).toEqual([

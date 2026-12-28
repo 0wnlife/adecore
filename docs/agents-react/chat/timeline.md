@@ -25,6 +25,7 @@ The timeline fills its parent and scrolls on its own. Every flex parent down to 
 - A thought is one line, its heading or first sentence, and opens to the rest.
 - An unknown tool draws with a wrench and the first string of its input.
 - A call's line shows its command, file or pattern. Opened it shows its input (a shell command as itself, other input as `key value` lines) and its output in muted monospace. A failure says so in the error color, with the exit code where there is one.
+- A question to the person is one row with its answer. The call that put it draws no line of its own and is no step of the turn.
 - A shell command draws in the code theme, and code embedded in it (`bash -lc`, `python3 -c`, a heredoc) in its own language. `embeddedCode(command)` finds those stretches.
 - A long path is cut in the middle ([`MiddleTruncate`](/ui/display/middle-truncate)), with the whole path on a tooltip.
 
@@ -176,7 +177,7 @@ The `Timeline` draws each `TimelineRow` itself. These rows are exported from `@a
 
 `WorkingRow({ startedAt, counts?, thinkingTokens?, waitingSince? })` is the header of a running turn. `waitingSince` turns it into "Waiting for you" with the time since. `counts` is a `TurnCounts`: the steps, thoughts, questions, subagents, tasks, messages and errors so far. `failedTasks` names the tasks among the errors, and one the host's tasks call canceled is left out of the count.
 
-`TodosRow({ todos, running, expanded, onToggle })` draws a to-do list of `TodoItem`s, each a `text` and a `state` (`open`, `active` or `done`). With `running` false the active step shows a pause instead of a spinner. `todosOf(tool)` from `@adecore/agents-react/chat` reads the list out of a tool call, for a line of your own that says which step an agent is on. It returns `null` for a call that holds none.
+`TodosRow({ id?, todos, running, expanded, onToggle })` draws a to-do list of `TodoItem`s, each a `text` and a `state` (`open`, `active` or `done`). With `running` false the active step shows a pause instead of a spinner. `todosOf(tool)` from `@adecore/agents-react/chat` reads the list out of a tool call, for a line of your own that says which step an agent is on. It returns `null` for a call that holds none. `todoListOf(turnItems)` gives the one list of a turn, with the call its row goes by, which is the `id` of the row. For a find of your own, the steps are the `output` of that item. `questionCallsOf(items)` gives the ids of the calls that draw no line because their question stands in the thread.
 
 A subagent's row is a `SubagentBranch`: its item, the work the thread kept of it, and the agents it opened in turn. The changed files of a turn note it when the turn ended on another branch than it started on, so its diff also holds what came in with the move. `handbackReportOf(item)` returns the report a subagent's handback call carries, or `null` for any other item.
 

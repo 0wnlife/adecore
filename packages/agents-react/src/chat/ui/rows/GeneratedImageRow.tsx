@@ -241,7 +241,11 @@ export function GeneratedImageRow({ chatId, tool: derived, thought }: { chatId: 
             return (
                 <Line icon={<Spinner size={12} className="text-status-running" />} side={<Elapsed startedAt={toolStartedAt(tool)} />}>
                     <span className={LINE_NAME}>{t('generatedImage.generating')}</span>
-                    {thought !== undefined && <span className={LINE_QUIET}>{splitThought(thought.text).title}</span>}
+                    {thought !== undefined && (
+                        <span data-find-item={thought.id} data-find-field="text" className={LINE_QUIET}>
+                            {splitThought(thought.text).title}
+                        </span>
+                    )}
                 </Line>
             );
         case 'failed':

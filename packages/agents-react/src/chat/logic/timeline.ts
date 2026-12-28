@@ -9,9 +9,10 @@ import { waitsOnTheHost } from '../../state/chats';
 import { lookKey, lookRunOf, sentMessageOf } from './command-looks';
 import { isImageGeneration } from './generated-image';
 import { handbackReportOf } from './handback';
+import { questionCallsOf } from './question-calls';
 import { sameItems } from './same-items';
 import { switchesSelection } from './selection-switch';
-import { todosOf } from './todos';
+import { todoListOf, todosOf } from './todos';
 import { toolEntry, toolSentenceKey } from './tool-catalog';
 import { runCardOf } from './tool-looks';
 import { hasFileChanges, isFileChange, readImagePath, runsInBackground, toolFailed } from './tools';
@@ -478,23 +479,15 @@ function isImageRow(row: TimelineRow): boolean {
 
 type TodosRow = Extract<TimelineRow, { kind: 'todos' }>;
 
-/*
- * The one list of a turn: where the agent began it, as its last update left it. An agent sends the whole list at every
- * change, so a row for each would repeat it. A finished list closes with its turn, and one with steps left stays open.
- */
+/* The list of a turn. A finished one closes with its turn, and one with steps left stays open. */
 function todosRowOf(items: readonly ChatThreadItem[], running: boolean, options: TimelineOptions, trace?: TurnTrace): TodosRow | null {
-    const updates = items.flatMap((item) => {
-        const todos = item.kind === 'tool' && parentOf(item) === null ? todosOf(item) : null;
+    const list = todoListOf(items);
 
-        return item.kind === 'tool' && todos !== null ? [{ tool: item, todos }] : [];
-    });
-
-    const tool = updates.find((update) => update.todos.length > 0)?.tool;
-    const todos = updates.at(-1)?.todos ?? [];
-
-    if (tool === undefined || todos.length === 0) {
+    if (list === null) {
         return null;
     }
+
+    const { tool, todos } = list;
 
     // A key per way it opens by itself, so what a person did to the open list never opens the finished one.
     const closes = !running && todos.every((todo) => todo.state === 'done');
@@ -886,6 +879,13 @@ function openingRows(turnId: string, turn: ChatThreadTurn | undefined, previousS
     return rows;
 }
 
+/* What a turn draws rows of. */
+function conversationOf(chunkItems: readonly ChatThreadItem[]): ChatThreadItem[] {
+    const asked = questionCallsOf(chunkItems);
+
+    return chunkItems.filter((item) => item.kind !== 'turn' && !asked.has(item.id));
+}
+
 function deriveActiveChunk(
     turnId: string,
     turn: ChatThreadTurn | undefined,
@@ -897,7 +897,7 @@ function deriveActiveChunk(
     children: Map<string, ChatThreadItem[]>
 ): TimelineRow[] {
     const rows = openingRows(turnId, turn, previousSelection, underMessages);
-    const conversation = chunkItems.filter((item) => item.kind !== 'turn');
+    const conversation = conversationOf(chunkItems);
 
     const live = active || (turn === undefined && options.running === true);
     const todos = todosRowOf(conversation, live, options);
@@ -932,7 +932,7 @@ function deriveSettledTurn(
     trace: TurnTrace
 ): TimelineRow[] {
     const rows = openingRows(turnId, turn, previousSelection, underMessages);
-    const conversation = chunkItems.filter((item) => item.kind !== 'turn');
+    const conversation = conversationOf(chunkItems);
 
     const todos = todosRowOf(conversation, false, options, trace);
 
