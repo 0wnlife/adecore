@@ -41,3 +41,17 @@ test('work in a folder that was removed belongs to no project, also when the app
     // A folder removed inside a repository is still that repository's work.
     expect(await resolver.resolve(join(base, 'repo', 'gone'))).toMatchObject({ folder: join(base, 'repo') });
 });
+
+test('a folder in no repository belongs to the project it sits in, also once it was removed', async () => {
+    const chats = await mkdtemp(join(tmpdir(), 'adecore-projects-'));
+    made.push(chats);
+    await mkdir(join(chats, 'one'));
+    await mkdir(join(chats, 'repo', '.git'), { recursive: true });
+
+    const resolver = new ProjectResolver([{ projectId: 'p1', name: 'Chats', folder: chats }]);
+    const project = { folder: chats, name: 'Chats', projectId: 'p1' };
+
+    expect(await resolver.resolve(join(chats, 'one'))).toEqual(project);
+    expect(await resolver.resolve(join(chats, 'removed', 'src'))).toEqual(project);
+    expect(await resolver.resolve(join(chats, 'repo'))).toMatchObject({ folder: join(chats, 'repo'), projectId: null });
+});

@@ -41,8 +41,8 @@ async function isGone(folder: string): Promise<boolean> {
 }
 
 /*
- * Which folder a directory's work belongs to: the repository it sits in, or the directory itself
- * when it is in none. Temporary folders would leave a row each long after they were removed, so work
+ * Which folder a directory's work belongs to: the repository it sits in, else the nearest project
+ * the app knows, which may give every chat a folder of its own, else the directory itself. Temporary folders would leave a row each long after they were removed, so work
  * in a folder that is gone belongs to none, under the empty folder.
  */
 export class ProjectResolver {
@@ -73,6 +73,16 @@ export class ProjectResolver {
             }
         }
 
-        return cwd;
+        return this.knownAbove(cwd) ?? cwd;
+    }
+
+    private knownAbove(cwd: string): string | null {
+        for (let at = cwd; at !== dirname(at); at = dirname(at)) {
+            if (this.known.has(at)) {
+                return at;
+            }
+        }
+
+        return null;
     }
 }

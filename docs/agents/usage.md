@@ -91,4 +91,4 @@ const usage = new UsageService({
 | `limitAccountsOf(accounts, nameOf, env)` | The `LimitAccounts` the monitor reads, of the accounts that are on: the default one of every CLI and every other one that is signed in. Each is a `LimitAccount`, and a probe runs in its `ProbeEnv`. |
 | `chatSessionAccounts(chats)` | The account each CLI session of a chat ran under, for transcript folders that accounts share. |
 
-`knownProjects` returns the projects your app knows, so the usage page shows a folder under your project's name. `UsageMonitorOptions` lists every option of the monitor. Hand both services to `usageHandlers(usage, limits)` from `@adecore/agents/host` to answer the requests.
+`knownProjects` returns the projects your app knows, so the usage page shows a folder under your project's name. A folder in no git repository counts for the nearest known project above it. `UsageMonitorOptions` lists every option of the monitor. Hand both services to `usageHandlers(usage, limits)` from `@adecore/agents/host` to answer the requests.
