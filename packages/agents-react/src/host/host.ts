@@ -480,7 +480,7 @@ export interface ToolLook {
     useNames?(scopeId: string, chatId: string): (word: string, option: string | null) => CommandName | null;
     /* The message a call sent; null leaves it a tool line. Asked again as the call goes on. */
     sent?(call: ToolLookCall): CommandLookSent | null;
-    /* Draws a run of some of its calls as a card, which stays in sight once its turn folds; left out, every call is a line. */
+    /* Draws a run of some of its calls as a card, which folds away with its turn; left out, every call is a line. */
     runCard?: ToolRunCard;
 }
 
