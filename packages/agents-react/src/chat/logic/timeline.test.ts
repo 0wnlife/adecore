@@ -135,14 +135,16 @@ describe('deriveTimelineRows', () => {
         expect(both.some((row) => 'holds' in row)).toBe(false);
     });
 
-    test('a group with a failure opens by itself while its turn runs, until a person closes it, and folds with the turn', () => {
-        const items = [thread[0]!, tool('ok', 'Bash', { command: 'ls' }), tool('bad', 'Bash', { command: 'bun test' }, 'error')];
-        const live = { ...options, activeTurnId: 't1' };
-        const groupOf = (given: typeof live) => deriveTimelineRows(items, given).find((row) => row.kind === 'work-group');
+    test('a failure leaves the group of a running turn closed', () => {
+        const items = [
+            tool('ok', 'Bash', { command: 'ls' }),
+            tool('bad', 'Bash', { command: 'bun test' }, 'error'),
+            tool('next', 'Bash', { command: 'ls' }, 'running')
+        ];
+        const rows = deriveTimelineRows(items, { ...options, activeTurnId: 't1' });
 
-        expect(groupOf(live)).toMatchObject({ expanded: true, toggleId: 'group-ok:open' });
-        expect(groupOf({ ...live, expandedGroups: new Set(['group-ok:open']) })).toMatchObject({ expanded: false });
-        expect(groupOf({ ...live, activeTurnId: null as never, expandedTurns: new Set(['t1']) })).toMatchObject({ expanded: false, toggleId: 'group-ok' });
+        expect(rows.map((row) => row.kind)).toEqual(['working', 'work-group']);
+        expect(rows.at(-1)).toMatchObject({ expanded: false, toggleId: 'group-ok' });
     });
 
     test.each(['running', 'done', 'error'] as const)('a %s image stays outside a settled turn fold', (state) => {

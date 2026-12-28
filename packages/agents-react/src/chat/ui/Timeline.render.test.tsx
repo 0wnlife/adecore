@@ -1064,7 +1064,7 @@ test('a call opened to watch its output stays open while others join it and once
 });
 
 test('a find opens a group that opened by itself and a person closed', async () => {
-    const call = (id: string, state: 'done' | 'error'): ChatThreadItem => ({
+    const call = (id: string): ChatThreadItem => ({
         id,
         kind: 'tool',
         createdAt: 40,
@@ -1073,7 +1073,7 @@ test('a find opens a group that opened by itself and a person closed', async () 
         name: 'Bash',
         input: { command: id },
         output: null,
-        state,
+        state: 'running',
         parentToolUseId: null
     });
 
@@ -1093,14 +1093,16 @@ test('a find opens a group that opened by itself and a person closed', async () 
         { rowHeights: Array.from({ length: 12 }, () => 40), composerHeight: 0 },
         'turn-3',
         async ({ page }) => {
-            await act(async () => useChats.getState().apply(KEY, { type: 'item', item: call('ok', 'done') }));
-            await act(async () => useChats.getState().apply(KEY, { type: 'item', item: call('bad', 'error') }));
+            const line = (words: string) => [...page.host.querySelectorAll('button')].find((button) => button.textContent!.includes(words))!;
+
+            await act(async () => useChats.getState().apply(KEY, { type: 'item', item: call('make') }));
+            await act(async () => line('make').click());
+            await act(async () => useChats.getState().apply(KEY, { type: 'item', item: call('ls') }));
             expect(group()).toMatchObject({ expanded: true });
             await act(async () => options!.openGroup(group().toggleId));
             expect(group()).toMatchObject({ expanded: true });
 
-            const line = [...page.host.querySelectorAll('button')].find((button) => button.textContent!.includes('2 commands'))!;
-            await act(async () => line.click());
+            await act(async () => line('2 commands').click());
             expect(group()).toMatchObject({ expanded: false });
             await act(async () => options!.openGroup(group().toggleId));
             expect(group()).toMatchObject({ expanded: true });

@@ -395,7 +395,7 @@ function callRow(tool: ChatToolItem, options: TimelineOptions, nested: boolean, 
  * a call under a thought, are one line that lists them. A running call counts in that line from its start, so the
  * line stays where it is while calls come and go.
  */
-function flushTools(run: ToolRun, rows: TimelineRow[], options: TimelineOptions, live: boolean, trace?: TurnTrace): void {
+function flushTools(run: ToolRun, rows: TimelineRow[], options: TimelineOptions, trace?: TurnTrace): void {
     const { thought } = run;
     const tools = run.tools.splice(0);
     const [first] = tools;
@@ -417,18 +417,17 @@ function flushTools(run: ToolRun, rows: TimelineRow[], options: TimelineOptions,
     }
 
     const id = `group-${first.id}`;
-    // While the turn runs a failure is worth seeing at once, and a call a person opened stays in sight when others join it.
+    // A call a person opened stays in sight when others join it. A failure does not open the group, whose line counts it.
     // A key per way it opens by itself, so what a person did then never opens it afterwards.
     const opened = tools.filter((tool) => options.openCalls?.has(tool.id) === true);
-    const opensForFailure = live && tools.some(toolFailed);
-    const opens = opensForFailure || opened.length > 0;
+    const opens = opened.length > 0;
     const toggleId = opens ? openByItself(id) : id;
     const toggled = options.expandedGroups.has(toggleId);
     const expanded = toggled !== opens;
     const looked = lookSummary(tools, options.commandLooks, options.toolLooks);
 
     const kept = options.expandedGroups.has(id);
-    const holder = opensForFailure || kept || opened.length > 1 ? undefined : opened[0];
+    const holder = kept || opened.length > 1 ? undefined : opened[0];
 
     trace?.groupStates.push({ id: toggleId, expanded: toggled }, { id, expanded: kept });
 
@@ -512,14 +511,13 @@ function rowsForItems(
     todos: TodosRow | null,
     options: TimelineOptions,
     children: Map<string, ChatThreadItem[]>,
-    live: boolean,
     trace?: TurnTrace
 ): TimelineRow[] {
     const rows: TimelineRow[] = [];
     const work: ToolRun = { thought: null, tools: [] };
     let run: CardRun | null = null;
 
-    const flush = (): void => flushTools(work, rows, options, live, trace);
+    const flush = (): void => flushTools(work, rows, options, trace);
 
     for (const item of items) {
         if (parentOf(item) !== null) {
@@ -906,7 +904,7 @@ function deriveActiveChunk(
     const start = active ? workStart(conversation) : 0;
     const work = conversation.slice(start);
 
-    rows.push(...openingWords(shownRows(rowsForItems(conversation.slice(0, start), todos, options, children, false), options)));
+    rows.push(...openingWords(shownRows(rowsForItems(conversation.slice(0, start), todos, options, children), options)));
 
     if (active) {
         rows.push({
@@ -918,7 +916,7 @@ function deriveActiveChunk(
         });
     }
 
-    rows.push(...shownRows(rowsForItems(work, todos, options, children, live), options));
+    rows.push(...shownRows(rowsForItems(work, todos, options, children), options));
 
     return rows;
 }
@@ -939,9 +937,9 @@ function deriveSettledTurn(
     const todos = todosRowOf(conversation, false, options, trace);
 
     const start = workStart(conversation);
-    rows.push(...openingWords(shownRows(rowsForItems(conversation.slice(0, start), todos, options, children, false, trace), options)));
+    rows.push(...openingWords(shownRows(rowsForItems(conversation.slice(0, start), todos, options, children, trace), options)));
     const rest = conversation.slice(start);
-    const work = rowsForItems(rest, todos, options, children, false, trace);
+    const work = rowsForItems(rest, todos, options, children, trace);
     // The closing answer stays visible; the work after the last input folds behind the header.
     // A turn the machine ended mid-call has no closing answer, but what it last said is still the most a person can read of it.
     const cutShort = turn.state === 'aborted' && abortedByMachine(turn, chunkItems);
@@ -1174,7 +1172,7 @@ export function createTimelineDeriver(): (items: ChatThreadItem[], options: Time
         for (const chunk of chunksByTurn(items)) {
             if (chunk.turnId === null) {
                 const todos = todosRowOf(chunk.items, options.running === true, options);
-                const shown = shownRows(rowsForItems(chunk.items, todos, options, children, options.running === true), options);
+                const shown = shownRows(rowsForItems(chunk.items, todos, options, children), options);
                 const kept = keepChunkRows(openingWords(shown), uncachedById);
 
                 for (const row of kept) {
