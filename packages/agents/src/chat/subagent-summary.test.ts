@@ -64,4 +64,12 @@ describe('subagent summaries', () => {
         expect(summaries[0]!.id).toBe('1');
         expect(summaries[0]!.title).toHaveLength(CHAT_SUBAGENT_LIMITS.title);
     });
+
+    test('keep an old one that still runs before newer ones that settled', () => {
+        const settled = Array.from({ length: CHAT_SUBAGENT_LIMITS.perChat }, (_, i) => subagent(`${i}`, { status: 'done' }));
+        const summaries = subagentSummaries([subagent('old'), ...settled]);
+
+        expect(summaries).toHaveLength(CHAT_SUBAGENT_LIMITS.perChat);
+        expect(summaries.slice(0, 2).map((summary) => summary.id)).toEqual(['old', '1']);
+    });
 });
