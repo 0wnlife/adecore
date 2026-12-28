@@ -296,6 +296,40 @@ describe('the providers', () => {
         expect(provider.getAttribute('aria-expanded')).toBe('true');
         expect(row('Claude Code').textContent).toContain('Studio1 session40%$12.00');
     });
+
+    /* The width of the bar, and the weight of every part in it. */
+    const barOf = (name: string) => {
+        const bar = row(name).querySelector<HTMLElement>('.bg-track > span')!;
+
+        return { width: bar.style.width, parts: [...bar.children].map((part) => Number((part as HTMLElement).style.flexGrow)) };
+    };
+
+    test('split the bar over their accounts while folded', async () => {
+        await open();
+        await click(named('[role="tab"]', 'Providers'));
+        expect(barOf('Claude Code')).toEqual({ width: '100%', parts: [18, 12] });
+        expect(barOf('Codex').parts).toEqual([10]);
+    });
+
+    test('count a session of two accounts once in the length of the bar', async () => {
+        useUsageStore.getState().setMetric('sessions');
+
+        await open(
+            {},
+            {
+                summary: (payload) => {
+                    const summary = summaryOf(payload);
+
+                    return { ...summary, providers: summary.providers!.map((entry) => (entry.provider === 'claude' ? { ...entry, sessions: 2 } : entry)) };
+                }
+            }
+        );
+
+        await click(named('[role="tab"]', 'Providers'));
+        const { width, parts } = barOf('Claude Code');
+        expect(parseFloat(width)).toBeCloseTo(100);
+        expect(parts[0]! / parts[1]!).toBeCloseTo(2);
+    });
 });
 
 describe('the menu of a project', () => {

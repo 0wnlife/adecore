@@ -62,6 +62,13 @@ function Bar({ parts, top, thin = false, label }: { parts: readonly BarPart[]; t
     );
 }
 
+/* Models and accounts can share a session, so the parts of a bar are scaled to end at the number of sessions the whole row has. */
+function sessionScale(parts: readonly { figures: Figures }[], sessions: number | null): number {
+    const counted = parts.reduce((sum, part) => sum + (part.figures.sessions ?? 0), 0);
+
+    return counted > 0 ? (sessions ?? 0) / counted : 1;
+}
+
 function shareOf(value: number | null, total: number | null): string {
     if (value === null || total === null || total <= 0) {
         return '';
@@ -144,9 +151,7 @@ function ProjectLine({ row, metric, filter, total, top, colors, order, actions, 
     const figures = cover?.figures ?? row.figures;
     const share = cover === null || cover.parts === null ? total : filter!.figures[metric];
 
-    // Models can share a session, so the parts are scaled to end at the number of sessions the project has.
-    const counted = row.parts.reduce((sum, part) => sum + (part.figures[metric] ?? 0), 0);
-    const scale = metric === 'sessions' && counted > 0 ? (row.figures.sessions ?? 0) / counted : 1;
+    const scale = metric === 'sessions' ? sessionScale(row.parts, row.figures.sessions) : 1;
     const known = row.parts.filter((part) => part.figures[metric] !== null).toSorted((a, b) => (order.get(a.key) ?? 0) - (order.get(b.key) ?? 0));
 
     const parts =
@@ -314,6 +319,19 @@ interface ProviderLineProps {
 function ProviderLine({ row, metric, dimmed, total, top, open, accounts, plans, onToggle }: ProviderLineProps) {
     const { t } = useTranslation('agent-usage');
     const several = row.accounts.length > 1;
+    const scale = metric === 'sessions' ? sessionScale(row.accounts, row.figures.sessions) : 1;
+
+    const split = byMetric(row.accounts, metric).map((account, index) => ({ account, color: accountTint(row.key, index) }));
+
+    const parts = several
+        ? split.map(({ account, color }): BarPart => ({
+              key: account.key,
+              provider: row.key,
+              color,
+              value: (account.figures[metric] ?? 0) * scale,
+              dimmed: false
+          }))
+        : [{ key: row.key, provider: row.key, color: PROVIDER_COLORS[row.key], value: row.figures[metric] ?? 0, dimmed: false }];
 
     const cells = (
         <>
@@ -336,7 +354,7 @@ function ProviderLine({ row, metric, dimmed, total, top, open, accounts, plans, 
                 )}
             </span>
             <span className="@max-md:hidden">
-                <Bar parts={[{ key: row.key, provider: row.key, color: PROVIDER_COLORS[row.key], value: row.figures[metric] ?? 0, dimmed: false }]} top={top} />
+                <Bar parts={parts} top={top} />
             </span>
             <Facts figures={row.figures} metric={metric} total={total} />
         </>
@@ -353,9 +371,8 @@ function ProviderLine({ row, metric, dimmed, total, top, open, accounts, plans, 
             </button>
             {open && (
                 <ul aria-label={PROVIDER_LABELS[row.key]} className="pb-1.5">
-                    {byMetric(row.accounts, metric).map((account, index) => {
+                    {split.map(({ account, color }) => {
                         const plan = plans.get(`${row.key}:${account.key}`);
-                        const color = accountTint(row.key, index);
 
                         return (
                             <li key={account.key} className={clsx(ROW, SHORT)}>
