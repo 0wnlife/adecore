@@ -89,9 +89,14 @@ export function formatUsdSignificant(value: number): string {
     return numberFormatter(SIGNIFICANT_MONEY).format(value);
 }
 
-/* `1.2M`, `412K`, `640`: a token count is read as a size, not counted. */
+/* `4.71B`, `1.2M`, `412K`, `640`: a token count is read as a size, not counted. */
 export function formatTokens(value: number): string {
     const rounded = Math.round(value);
+
+    // Two decimals, since a tenth of a billion is more than most counts beside it. From just below, or it would round to `1,000M`.
+    if (rounded >= 999_500_000) {
+        return `${formatRounded(rounded / 1_000_000_000, 2)}B`;
+    }
 
     // From half a thousand below, or it would round to `1,000K`.
     if (rounded >= 999_500) {
