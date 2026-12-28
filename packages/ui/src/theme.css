@@ -368,7 +368,6 @@
     }
 }
 
-/* How far a `Spinner` has come around its orbit. Registered, so its animation steps from angle to angle. */
 /* Registered, since a gradient only fades to another color through a typed property. */
 @property --workspace-glow {
     syntax: '<color>';
@@ -376,6 +375,7 @@
     initial-value: transparent;
 }
 
+/* How far a `Spinner` has come around its orbit. Registered, so its animation steps from angle to angle. */
 @property --spinner-turn {
     syntax: '<angle>';
     inherits: true;
@@ -1076,6 +1076,8 @@
         --overlay-height: env(titlebar-area-height, 0px);
         --overlay-end: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw));
         --overlay-beside: 0px;
+        /* The short line that closes the title bar. Under native controls nothing at the right is in that bar, so there it has no length. */
+        --workspace-title-line: max(0px, 20px - var(--overlay-height) * 99);
     }
     .ade-workspace[data-rails]:has(> [data-edge="right"]) { --overlay-beside: 48px; }
     /* The title bar, the rails and the status bar share the well, with no line between them. */

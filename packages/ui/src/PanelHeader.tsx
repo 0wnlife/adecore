@@ -18,7 +18,7 @@ const VARIANT_CLASS: Record<PanelHeaderVariant, string> = {
     /* Both lines stop short of the edges, so the header reads on from the title bar. The one below starts with the name
        and ends with the icon of a small button at the end. */
     'title-bar':
-        "relative h-[47px] pr-[9px] pl-4 before:absolute before:inset-x-4 before:bottom-0 before:h-px before:bg-border before:content-[''] after:absolute after:top-3.5 after:left-0 after:h-5 after:w-px after:bg-border after:content-['']"
+        "relative h-[47px] pr-[9px] pl-4 before:absolute before:inset-x-4 before:bottom-0 before:h-px before:bg-border before:content-[''] after:absolute after:top-3.5 after:left-0 after:h-[var(--workspace-title-line,20px)] after:w-px after:bg-border after:content-['']"
 };
 
 export function PanelHeader({ title, variant = 'toolbar', render, className, ref, children, ...props }: PanelHeaderProps) {

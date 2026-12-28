@@ -61,11 +61,14 @@ describe('the top row slot', () => {
 });
 
 describe('the glow', () => {
-    test('is not there without the prop, and needs rails', async () => {
-        for (const workspace of [await drawGlow(undefined, FRAME), await drawGlow('red')]) {
-            expect(workspace.dataset.glow).toBeUndefined();
-            expect(workspace.querySelector('.ade-workspace-glow, .ade-workspace-corner')).toBeNull();
-        }
+    test.each([
+        ['without the prop', undefined, FRAME],
+        ['without rails', 'red', undefined]
+    ])('is not there %s', async (_, glow, rails) => {
+        const workspace = await drawGlow(glow, rails);
+
+        expect(workspace.dataset.glow).toBeUndefined();
+        expect(workspace.querySelector('.ade-workspace-glow, .ade-workspace-corner')).toBeNull();
     });
 
     test('is drawn again in each round corner of the sheet', async () => {
