@@ -12,7 +12,7 @@ Type in a document, then move its tab. The text goes with it.
 
 ## Layout and appearance
 
-`WorkspaceProps` takes `layout`, `toolbar`, `sidebar`, `sidePanel`, `rails`, `rail`, `sidebarPlacement`, `sidebarWidth`, `sidePanelWidth` and `children`, plus `className`, `ref`, `render` and the props of a `<div>`. A region left out, `false` or `null` is closed. The sidebar is 248 pixels wide and the side panel 320. For a resizable region, bring your own handle. Width `'auto'` is for contents that size and animate themselves, such as `SlidingColumn`s. Those stay mounted when closed, so pass `sidebarOpen` or `sidePanelOpen` for the corners and flush edges to follow.
+`WorkspaceProps` takes `layout`, `toolbar`, `sidebar`, `sidePanel`, `rails`, `rail`, `sidebarPlacement`, `glow`, `sidebarWidth`, `sidePanelWidth` and `children`, plus `className`, `ref`, `render` and the props of a `<div>`. A region left out, `false` or `null` is closed. The sidebar is 248 pixels wide and the side panel 320. For a resizable region, bring your own handle. Width `'auto'` is for contents that size and animate themselves, such as `SlidingColumn`s. Those stay mounted when closed, so pass `sidebarOpen` or `sidePanelOpen` for the corners and flush edges to follow.
 
 `WorkspaceLayout` is `'standard' | 'roomy'`. Standard, the default, draws a 1 pixel `--separator` line between regions. Roomy puts 8 pixel gaps between them and rounds their corners by 8, except a corner on a flush outer edge.
 
@@ -126,6 +126,20 @@ The title bar, the rails and the status bar share the well, with no line between
 `sidebarPlacement` is `'inside'` by default: the sidebar lies on the sheet, with a line beside it. `'outside'` puts it in the well between the left rail and the sheet, under the title bar, down to the bottom. `sidebarWidth: 'auto'`, `sidebarOpen` and `sidePanelOpen` work in both.
 
 `useTopRowSlot()` returns the slot of the row in the title bar whenever there is one, whatever mounts first, so a `WorkspaceTopRow` left in `toolbar` keeps its slot empty. Without a top rail the toolbar's row has it, as before.
+
+### A glow behind the title bar
+
+`glow` takes a CSS color and puts a soft light with a fine grain in the well, behind the start of the title bar and the top of the left rail. It needs `rails`.
+
+```tsx
+<Workspace rails={rails} glow={showsGlow ? color : null}>{content}</Workspace>
+```
+
+- Another color fades in, and `null` fades the light out. Under reduced motion both change at once.
+- With a color or `null`, the lines, the hover and the pressed step of the buttons on the rails are layers the light shines through, and so is the sheet's hairline, which looks the same on the bare well.
+- Leave `glow` out and the workspace draws none of this.
+
+The theme holds its strength in `--workspace-glow-strength` and the hairline in `--workspace-edge`, for light and dark apart.
 
 ### The window's controls
 
