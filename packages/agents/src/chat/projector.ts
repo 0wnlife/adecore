@@ -460,8 +460,8 @@ export class ThreadProjector {
 
                 break;
             case 'task.started':
-                // An agent that goes to work again has yet to say what comes of it.
-                if (event.taskId) {
+                // An agent that goes to work again has yet to say what comes of it. One that only moved to the background says so with `resumed` false.
+                if (event.taskId && event.resumed !== false) {
                     this.handedOver.delete(event.taskId);
                 }
 

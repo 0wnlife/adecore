@@ -971,18 +971,20 @@ describe('subagents', () => {
             return row?.kind === 'subagent' ? row.result : undefined;
         };
 
+        const started: BackendEvent = {
+            type: 'task.started',
+            ref: 'toolu_agent',
+            taskId: 'aA',
+            description: 'Look around',
+            subagentType: null,
+            prompt: null,
+            background: true
+        };
+
         expect(resultAfter({ type: 'exit', exitCode: 1 })).toBeNull();
-        expect(
-            resultAfter({
-                type: 'task.started',
-                ref: 'toolu_agent',
-                taskId: 'aA',
-                description: 'Look around',
-                subagentType: null,
-                prompt: null,
-                background: true
-            })
-        ).toBeNull();
+        expect(resultAfter(started)).toBeNull();
+        // The same run, which moved to the background.
+        expect(resultAfter({ ...started, resumed: false })).toBe('APPLE');
     });
 
     test('a subagent woken after its CLI started again writes into the row it had, not into nothing', () => {
