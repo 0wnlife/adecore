@@ -955,6 +955,36 @@ describe('subagents', () => {
         expect(thread.get('1:toolu_agent')).toMatchObject({ status: 'done', summary: 'A finished', result: 'A finished', finishedAt: expect.any(Number) });
     });
 
+    test('an agent that goes to work again does not end on the report of its run before', () => {
+        const handsOver: BackendEvent[] = [
+            { type: 'tool.started', ref: 'toolu_agent', name: 'Agent', input: { description: 'Look around', run_in_background: true }, parentRef: null },
+            { type: 'task.started', ref: 'toolu_agent', taskId: 'aA', description: 'Look around', subagentType: null, prompt: null, background: true },
+            { type: 'tool.done', ref: 'toolu_agent', output: 'Async agent launched successfully. agentId: aA', state: 'done' },
+            { type: 'tool.started', ref: 'toolu_hand', name: 'SubagentHandback', input: { message: 'APPLE' }, parentRef: 'toolu_agent' }
+        ];
+        const done: BackendEvent = { type: 'task.done', ref: 'toolu_agent', taskId: 'aA', summary: null, ok: true };
+        const resultAfter = (between: BackendEvent) => {
+            const { thread, project } = setup();
+            project(...handsOver, between, done);
+            const row = thread.get('1:toolu_agent');
+
+            return row?.kind === 'subagent' ? row.result : undefined;
+        };
+
+        expect(resultAfter({ type: 'exit', exitCode: 1 })).toBeNull();
+        expect(
+            resultAfter({
+                type: 'task.started',
+                ref: 'toolu_agent',
+                taskId: 'aA',
+                description: 'Look around',
+                subagentType: null,
+                prompt: null,
+                background: true
+            })
+        ).toBeNull();
+    });
+
     test('a subagent woken after its CLI started again writes into the row it had, not into nothing', () => {
         const { thread, projector } = setup();
 

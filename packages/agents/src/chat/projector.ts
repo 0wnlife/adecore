@@ -460,6 +460,11 @@ export class ThreadProjector {
 
                 break;
             case 'task.started':
+                // An agent that goes to work again has yet to say what comes of it.
+                if (event.taskId) {
+                    this.handedOver.delete(event.taskId);
+                }
+
                 this.patchSubagentStart(generation, event, events);
 
                 break;
@@ -679,6 +684,10 @@ export class ThreadProjector {
     private settleOpenItems(events: ChatEvent[], processGone = false, dropRequests = processGone): void {
         this.thinking = null;
         this.stretch = null;
+
+        if (processGone) {
+            this.handedOver.clear();
+        }
 
         for (const item of this.thread.list()) {
             if (item.kind === 'assistant' && item.streaming) {
