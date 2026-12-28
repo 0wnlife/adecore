@@ -599,6 +599,13 @@ describe('ClaudeProtocol', () => {
                 usage: { totalTokens: 204758, toolUses: 109, durationMs: 951475 }
             }
         ]);
+        expect(
+            protocol.handle({
+                ...notification,
+                summary:
+                    'This agent\'s report was delivered to you as a message from "a81" (its SubagentHandback call). Read it there; it is not repeated here.'
+            })
+        ).toMatchObject([{ type: 'task.done', summary: null, ok: true }]);
         expect(protocol.handle({ ...notification, summary: 'All fixed.' })).toEqual([
             {
                 type: 'task.done',

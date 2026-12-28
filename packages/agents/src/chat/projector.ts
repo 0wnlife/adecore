@@ -475,7 +475,9 @@ export class ThreadProjector {
                     this.unplacedCalls.delete(event.ref);
                 }
 
-                const line = event.summary === null ? '' : summaryLine(event.summary);
+                // An agent that left no word still has a name, so the turn it wakes says what it was about.
+                const report = this.reportOf(row, event);
+                const line = report === '' ? (row?.description ?? '') : summaryLine(report);
 
                 if (line !== '' && (!nested || this.taskSummary === null)) {
                     this.taskSummary = line;
@@ -1179,6 +1181,20 @@ export class ThreadProjector {
         );
     }
 
+    /* What a task that ended has to say: the summary it came with, or else the report its agent handed over in a call of its own. */
+    private reportOf(row: ChatSubagentItem | null, event: Extract<BackendEvent, { type: 'task.done' }>): string {
+        const summary = event.summary?.trim() ?? '';
+
+        if (summary !== '' || row === null) {
+            return summary;
+        }
+
+        const call = this.thread.list().findLast((item) => item.kind === 'tool' && item.name === 'SubagentHandback' && item.parentToolUseId === row.toolUseId);
+        const input = call?.kind === 'tool' && isRecord(call.input) ? call.input : {};
+
+        return typeof input.message === 'string' ? input.message.trim() : '';
+    }
+
     /* The notification a background agent settles with; its report is the last text it wrote. */
     private settleBackgroundSubagent(item: ChatSubagentItem | null, event: Extract<BackendEvent, { type: 'task.done' }>, events: ChatEvent[]): void {
         if (!item) {
@@ -1186,11 +1202,13 @@ export class ThreadProjector {
         }
 
         this.settleCallsOf(item, events);
-        const full = event.summary?.trim() ?? '';
+        const full = this.reportOf(item, event);
         const line = full === '' ? null : summaryLine(full);
         // The row says in one line what the agent did. When the CLI put its whole report in the
         // summary, that report is the best one this row will ever get: it goes behind the fold.
-        const result = item.result ?? (line !== null && full !== line ? full : null);
+        // One it handed over in a call beats its last text, which then only points at that.
+        const handedOver = full !== '' && !event.summary?.trim();
+        const result = handedOver ? full : (item.result ?? (line !== null && full !== line ? full : null));
 
         // A resumed agent notifies more than once; one that already settled only learns what came of it.
         if (item.status !== 'running') {

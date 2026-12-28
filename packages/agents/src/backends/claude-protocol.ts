@@ -81,6 +81,9 @@ function contextTokens(usage: unknown): number {
  */
 const INTERIM_TASK_SUMMARY = 'This agent has not reported yet';
 
+/* What the summary says of a subagent that handed its report over with `SubagentHandback`: words for the main agent, and no report. */
+const HANDED_BACK_SUMMARY = "This agent's report was delivered to you as a message";
+
 // How long a prompt cache entry lives, by the field of `usage.cache_creation` that counts what a request wrote with it.
 const CACHE_TTL_MS: Record<string, number> = { ephemeral_5m_input_tokens: 5 * 60_000, ephemeral_1h_input_tokens: 60 * 60_000 };
 
@@ -689,6 +692,7 @@ export class ClaudeProtocol {
         } else if (frame.subtype === 'task_notification') {
             const ref = this.taskRef(frame);
             const taskId = str(frame.task_id);
+            const summary = str(frame.summary);
 
             // The CLI wakes the main agent itself when a background task settles; this frame is the only
             // thing that says what it was about, and it arrives before the turn nobody asked for.
@@ -696,7 +700,7 @@ export class ClaudeProtocol {
                 type: 'task.done',
                 ref,
                 taskId,
-                summary: str(frame.summary),
+                summary: summary?.startsWith(HANDED_BACK_SUMMARY) ? null : summary,
                 ok: str(frame.status) === 'completed',
                 ...(str(frame.status) === 'stopped' ? { stopped: true } : {}),
                 usage: taskUsage(frame.usage),
@@ -708,7 +712,7 @@ export class ClaudeProtocol {
                 this.waitingAgents.delete(taskId);
             }
 
-            if (str(frame.status) === 'completed' && (str(frame.summary)?.startsWith(INTERIM_TASK_SUMMARY) || (taskId !== null && this.hasLiveChild(taskId)))) {
+            if (str(frame.status) === 'completed' && (summary?.startsWith(INTERIM_TASK_SUMMARY) || (taskId !== null && this.hasLiveChild(taskId)))) {
                 // `task_updated` already took it off the list of running agents.
                 if (taskId) {
                     this.backgroundAgents.add(taskId);

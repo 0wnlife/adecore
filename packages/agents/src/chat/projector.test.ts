@@ -160,6 +160,30 @@ describe('ThreadProjector', () => {
         expect(thread.info).toMatchObject({ status: 'idle', activeTurnId: null, usage: { turns: 1 } });
     });
 
+    test('an agent that handed its report over in a call says that report, and one without any goes by its name', () => {
+        const settle = (...calls: BackendEvent[]) => {
+            const { thread, project } = setup();
+            project(
+                { type: 'tool.started', ref: 'toolu_agent', name: 'Agent', input: { description: 'Look around', run_in_background: true }, parentRef: null },
+                { type: 'tool.done', ref: 'toolu_agent', output: 'Async agent launched successfully.', state: 'done' },
+                { type: 'turn.done', state: 'done', costUsd: 0 },
+                ...calls,
+                { type: 'text.done', ref: 'msg_9:t0', text: 'The report is above.', parentRef: 'toolu_agent' },
+                { type: 'task.done', ref: 'toolu_agent', summary: null, ok: true },
+                { type: 'text.done', ref: 'msg_10:t0', text: 'here is what it found' }
+            );
+
+            return { row: thread.get('1:toolu_agent'), turn: thread.list().find((item) => item.kind === 'turn' && item.origin === 'agent') };
+        };
+
+        const message = 'Eleven files.\n\nNone of them is large.';
+        const handed = settle({ type: 'tool.started', ref: 'toolu_hand', name: 'SubagentHandback', input: { message }, parentRef: 'toolu_agent' });
+        expect(handed.row).toMatchObject({ status: 'done', summary: 'Eleven files.', result: message });
+        expect(handed.turn).toMatchObject({ label: 'Eleven files.' });
+
+        expect(settle().turn).toMatchObject({ label: 'Look around' });
+    });
+
     test('a turn the CLI opens without a task behind it has no label, and the summary is used once', () => {
         const first = idleSetup();
         first.project({ type: 'text.done', ref: 'msg_1:t0', text: 'going on' });
