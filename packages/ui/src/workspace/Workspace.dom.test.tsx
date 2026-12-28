@@ -16,10 +16,10 @@ function LoneBar() {
     return slot ? createPortal(<span data-lone-bar="" />, slot) : null;
 }
 
-async function drawGlow(glow: string | null | undefined, rails?: WorkspaceRails): Promise<HTMLElement> {
+async function drawGlow(glow: string | null | undefined, rails?: WorkspaceRails, strength?: number): Promise<HTMLElement> {
     root ??= createRoot(document.body.appendChild(document.createElement('div')));
 
-    await act(async () => root!.render(<Workspace glow={glow} rails={rails} />));
+    await act(async () => root!.render(<Workspace glow={glow} glowStrength={strength} rails={rails} />));
 
     return document.querySelector<HTMLElement>('.ade-workspace')!;
 }
@@ -77,6 +77,14 @@ describe('the glow', () => {
 
         expect(corners.map((corner) => corner.dataset.corner)).toEqual(['top-left', 'top-right']);
         expect(workspace.querySelectorAll('.ade-workspace-glow')).toHaveLength(3);
+    });
+
+    test('is at half strength unless told otherwise, in the corners too', async () => {
+        const strengths = (workspace: HTMLElement) =>
+            [...workspace.querySelectorAll<HTMLElement>('.ade-workspace-glow')].map((light) => light.style.getPropertyValue('--workspace-glow-strength'));
+
+        expect(strengths(await drawGlow('red', FRAME))).toEqual(['0.5', '0.5']);
+        expect(strengths(await drawGlow('red', FRAME, 0.25))).toEqual(['0.25', '0.25']);
     });
 
     test('keeps its element for another color and for none, so both fade', async () => {

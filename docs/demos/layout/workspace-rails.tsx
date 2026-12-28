@@ -37,6 +37,7 @@ export default function WorkspaceRailsDemo() {
     const [sidebar, setSidebar] = useState(true);
     const [panel, setPanel] = useState(true);
     const [glow, setGlow] = useState<string | null>('var(--chart-2)');
+    const [subtle, setSubtle] = useState(false);
 
     const rails: WorkspaceRails = {
         top: edges.top && (
@@ -88,11 +89,15 @@ export default function WorkspaceRailsDemo() {
                         {label}
                     </Button>
                 ))}
+                <Button variant="secondary" aria-pressed={subtle} onClick={() => setSubtle(!subtle)}>
+                    Subtle glow
+                </Button>
             </div>
             <div className="h-[420px] overflow-hidden rounded-lg border border-border">
                 <Workspace
                     layout={layout}
                     glow={glow}
+                    glowStrength={subtle ? 0.25 : 0.5}
                     rails={rails}
                     sidebarPlacement={outside ? 'outside' : 'inside'}
                     sidebarWidth={160}

@@ -42,6 +42,9 @@ export interface WorkspaceProps extends useRender.ComponentProps<'div'> {
      */
     glow?: string | null;
 
+    /** How strong the glow is, from 0 to 1. Half by default; another strength fades in. */
+    glowStrength?: number;
+
     /** Auto-sized regions keep their own width, separators and opening animation. */
     sidebarWidth?: number | 'auto';
 
@@ -54,13 +57,13 @@ const SHEET_RADIUS = 12;
 
 type Corner = 'top-left' | 'top-right' | 'bottom-right' | 'bottom-left';
 
-function WorkspaceGlow({ color }: { color: string | null }) {
+function WorkspaceGlow({ color, strength }: { color: string | null; strength: number }) {
     return (
         <span
             aria-hidden
             className="ade-workspace-glow"
             data-off={color === null || undefined}
-            style={color === null ? undefined : ({ '--workspace-glow': color } as CSSProperties)}
+            style={{ '--workspace-glow': color ?? undefined, '--workspace-glow-strength': strength } as CSSProperties}
         />
     );
 }
@@ -79,6 +82,7 @@ export function Workspace({
     rail,
     sidebarPlacement = 'inside',
     glow,
+    glowStrength = 0.5,
     sidebarWidth = 248,
     sidePanelWidth = 320,
     sidebarOpen,
@@ -179,7 +183,7 @@ export function Workspace({
 
         body = (
             <>
-                {glowing && <WorkspaceGlow color={glow} />}
+                {glowing && <WorkspaceGlow color={glow} strength={glowStrength} />}
                 {hasTop && <TopRowSlotContext value={{ slot: topRowSlot, register: setTopRowSlot }}>{edge('top', rails.top)}</TopRowSlotContext>}
                 {hasLeft && edge('left', rails.left)}
                 <WindowControlsOffsetContext value={controlsOffset}>
@@ -192,7 +196,7 @@ export function Workspace({
                 {glowing &&
                     roundCorners.map((corner) => (
                         <span key={corner} aria-hidden className="ade-workspace-corner" data-corner={corner}>
-                            <WorkspaceGlow color={glow} />
+                            <WorkspaceGlow color={glow} strength={glowStrength} />
                         </span>
                     ))}
             </>

@@ -110,7 +110,9 @@
     --sheet-shadow: 0 0 7px rgb(30 30 50 / 0.06);
     /* The sheet's hairline over a workspace's glow. An alpha, which on the bare well comes out as `--separator`. */
     --workspace-edge: rgb(0 0 8 / 0.062);
-    --workspace-glow-strength: 9%;
+    /* The light and the grain of the glow at full strength, for light and dark apart. */
+    --workspace-glow-light: 18%;
+    --workspace-glow-grain: 0.48;
     /* The file type palette. A file icon is the one thing in the interface that is not tinted by the
        theme: TypeScript is blue and Vue is green wherever the file shows up, which is what makes a
        row readable before the name is. The sprite of the file icons reads these, inside a tree's
@@ -185,7 +187,7 @@
         0 2px 4px -1px rgb(0 0 0 / 0.4);
     --sheet-shadow: 0 0 14px rgb(0 0 0 / 0.3);
     --workspace-edge: rgb(255 255 255 / 0.068);
-    --workspace-glow-strength: 15%;
+    --workspace-glow-light: 30%;
     --status-running: #60a5fa;
     --status-needs-you: #fbbf24;
     --status-idle: #4ade80;
@@ -373,6 +375,13 @@
     syntax: '<color>';
     inherits: false;
     initial-value: transparent;
+}
+
+/* Registered, since only a typed number fades. */
+@property --workspace-glow-strength {
+    syntax: '<number>';
+    inherits: true;
+    initial-value: 0.5;
 }
 
 /* How far a `Spinner` has come around its orbit. Registered, so its animation steps from angle to angle. */
@@ -1174,8 +1183,8 @@
         width: 542px;
         height: 383px;
         pointer-events: none;
-        background: radial-gradient(circle 340px at 182px 23px, color-mix(in srgb, var(--workspace-glow) var(--workspace-glow-strength), transparent), transparent);
-        transition: --workspace-glow 400ms ease, opacity 400ms ease;
+        background: radial-gradient(circle 340px at 182px 23px, color-mix(in srgb, var(--workspace-glow) calc(var(--workspace-glow-light) * var(--workspace-glow-strength)), transparent), transparent);
+        transition: --workspace-glow 400ms ease, --workspace-glow-strength 400ms ease, opacity 400ms ease;
     }
     .ade-workspace-glow[data-off] { opacity: 0; }
     /* Its grain. */
@@ -1185,7 +1194,7 @@
         inset: 0;
         --workspace-glow: inherit;
         background: color-mix(in srgb, var(--workspace-glow) 70%, var(--text));
-        opacity: 0.24;
+        opacity: calc(var(--workspace-glow-grain) * var(--workspace-glow-strength));
         mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' seed='0' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 3 0 0 0 -1.4'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23n)'/%3E%3C/svg%3E") intersect, radial-gradient(circle 360px at 182px 23px, black, transparent);
     }
     .ade-workspace[data-glow] > .ade-workspace-edge,
