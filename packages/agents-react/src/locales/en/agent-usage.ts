@@ -129,6 +129,7 @@ export default {
         spent_other: '{{value}} accounts near their limit'
     },
     rows: {
+        other: 'Other',
         sessions_one: '{{value}} session',
         sessions_other: '{{value}} sessions',
         accounts_one: '{{value}} account',

@@ -25,7 +25,7 @@ function SeriesName({ split, series, view }: SeriesNameProps) {
     const nameOf = useModelNames();
 
     if (series.key === OTHER_KEY) {
-        return t('chart.other', { value: formatNumber(series.members.length) });
+        return series.members.length === 1 ? t('rows.other') : t('chart.other', { value: formatNumber(series.members.length) });
     }
 
     if (split === 'providers') {

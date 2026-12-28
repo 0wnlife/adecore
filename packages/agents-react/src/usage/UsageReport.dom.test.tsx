@@ -355,6 +355,29 @@ describe('the menu of a project', () => {
     });
 });
 
+describe('work of no project', () => {
+    /* The garden was the larger of the two projects until its folder was removed. */
+    const removed = (payload: UsageSummaryPayload): UsageSummaryResult => {
+        const text = JSON.stringify(summaryOf(payload)).replaceAll('/Users/sam/work/garden', '').replaceAll('"name":"garden"', '"name":"Other"');
+
+        return JSON.parse(text) as UsageSummaryResult;
+    };
+
+    test('closes the list as one row without a menu, however large it is', async () => {
+        await open({ projects: true, projectActions: () => <Menu.Item>Open project</Menu.Item> }, { summary: removed });
+        expect(all('[role="tabpanel"] li').map((item) => item.textContent!.replace(/\d.*/, ''))).toEqual(['notes', 'Other']);
+        expect(document.querySelector('[aria-label="Actions for notes"]')).not.toBeNull();
+        expect(document.querySelector('[aria-label="Actions for Other"]')).toBeNull();
+    });
+
+    test('is the last series of the chart, under the same name', async () => {
+        await open({ projects: true }, { summary: removed });
+        await click(named('[role="radio"]', 'Projects'));
+        expect(legend('notes')).toBeDefined();
+        expect(legend('Other').textContent).toContain('$35.00');
+    });
+});
+
 describe('a host from before the optional fields', () => {
     test('loses the parts it does not report and shows no number it cannot know', async () => {
         useUsageStore.getState().setMetric('sessions');

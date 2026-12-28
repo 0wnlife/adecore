@@ -23,7 +23,7 @@ function ProjectMenuRows({ folder, actions, chart }: ProjectMenuProps) {
 
     return (
         <>
-            {folder !== '' && <Menu.Label className="max-w-80 truncate">{homePath(folder)}</Menu.Label>}
+            <Menu.Label className="max-w-80 truncate">{homePath(folder)}</Menu.Label>
             {actions}
             {actions !== null && chart !== null && <Menu.Separator />}
             {chart !== null && (

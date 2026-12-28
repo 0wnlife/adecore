@@ -129,6 +129,7 @@ export default {
         spent_other: '{{value}} accounts bijna op de limiet'
     },
     rows: {
+        other: 'Overig',
         sessions_one: '{{value}} sessie',
         sessions_other: '{{value}} sessies',
         accounts_one: '{{value}} account',

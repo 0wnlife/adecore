@@ -12,7 +12,7 @@ import type {
     UsageTotals
 } from '@adecore/agent-contracts';
 import { cacheSavingsOf, costOf, type PriceBook, type PriceLookup } from './pricing.ts';
-import { ProjectResolver, type KnownProject } from './projects.ts';
+import type { ProjectResolver } from './projects.ts';
 import { sessionKey, type UsageRecord } from './record.ts';
 
 interface Aggregation {
@@ -268,7 +268,7 @@ export async function aggregate(
     records: readonly UsageRecord[],
     payload: UsageSummaryPayload,
     prices: PriceBook,
-    known: readonly KnownProject[]
+    resolver: ProjectResolver
 ): Promise<Aggregation> {
     const slotAt = slotReader(payload);
     const priceOf = priceReader(prices);
@@ -311,7 +311,6 @@ export async function aggregate(
     const providers = new Map<UsageProvider, Map<string, Tally>>();
     const slots = new Map<string, SlotTally>();
     const sessions = new Set<string>();
-    const resolver = new ProjectResolver(known);
     // The cells name the same handful of directories over and over, and resolving one reads the disk.
     const folders = new Map<string, string>();
 

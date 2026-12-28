@@ -107,7 +107,7 @@ export const UsageProjectModelSchema = z.object({
 export type UsageProjectModel = z.infer<typeof UsageProjectModelSchema>;
 
 export const UsageProjectSchema = z.object({
-    /* The git root of the working directory the calls were made in, or that directory itself. */
+    /* The git root of the working directory the calls were made in, or that directory itself. Empty for work that ran in no folder, or in one that is gone. */
     folder: z.string(),
     name: z.string(),
     /* Set when the folder is a project the daemon knows, so the page can wear its name and icon. */

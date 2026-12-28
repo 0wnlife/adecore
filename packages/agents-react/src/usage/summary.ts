@@ -224,6 +224,9 @@ function projectRow(project: UsageProject): ProjectRow {
     };
 }
 
+/* The folder of work that belongs to no project: it ran outside any folder, or its folder is gone. */
+export const NO_FOLDER = '';
+
 function slotFigures<Value>(
     slots: readonly string[],
     groups: ReadonlyMap<string, readonly Value[]>,

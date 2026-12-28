@@ -38,7 +38,7 @@ Both dates are inclusive and read in `timeZone`, an IANA name, because the host 
 | --- | --- | --- |
 | `buckets` | `UsageBucket` (`UsageBucketSchema`) | One per slot, provider and model (and account), with totals, `costUsd`, `cacheSavingsUsd` and `sessions`. A slot is `YYYY-MM-DD` for a day or an ISO hour start, in the requested zone. |
 | `models` | `UsageModel` (`UsageModelSchema`) | Totals and cost per model, with its distinct `sessions`, `priceBasis` and `pricedAs`, what the price matched on. The basis is a `UsagePriceBasis` (`UsagePriceBasisSchema`): `exact`, `family`, `override` or `unknown`. |
-| `projects` | `UsageProject` (`UsageProjectSchema`) | Usage per folder, with a `projectId` when the folder is a known project. `byProvider` splits it per provider and `models` per model, a `UsageProjectModel` (`UsageProjectModelSchema`). |
+| `projects` | `UsageProject` (`UsageProjectSchema`) | Usage per folder, with a `projectId` when the folder is a known project. Work outside any folder, or in a folder that was removed, shares the row with an empty `folder`. `byProvider` splits it per provider and `models` per model, a `UsageProjectModel` (`UsageProjectModelSchema`). |
 | `providers` | `UsageProviderTotals` (`UsageProviderTotalsSchema`) | The distinct sessions per provider, and a `UsageAccountTotals` (`UsageAccountTotalsSchema`) for each of its accounts. |
 | `slots` | `UsageSlot` (`UsageSlotSchema`) | Per slot with activity, the distinct sessions per provider and a `UsageSlotProject` (`UsageSlotProjectSchema`) for each folder. |
 | `sessions` | A number | Distinct sessions over the whole period. Sessions span days and models, so buckets do not add up to it. |

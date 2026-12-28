@@ -1,7 +1,7 @@
 import type { UsageProvider } from '@adecore/agent-contracts';
 import type { UsageMetric } from '../state/usage';
 import { PROVIDER_COLORS } from './format';
-import { byMetric, sumFigures, type Figures, type ProjectRow, type UsageView } from './summary';
+import { byMetric, NO_FOLDER, sumFigures, type Figures, type ProjectRow, type UsageView } from './summary';
 
 /* What a breakdown cuts the period into. A chart and the tabs under it each show one. */
 export type Breakdown = 'projects' | 'models' | 'providers';
@@ -63,22 +63,27 @@ function projectColors(rows: readonly Row[]): ReadonlyMap<string, string> {
     return new Map(byMetric(rows, 'cost').map(({ key }, index) => [key, PROJECT_COLORS[index % PROJECT_COLORS.length]!]));
 }
 
-/* The largest rows by `metric`, with `keep` among them however small it is. */
+/* The largest rows by `metric`, with `keep` among them however small it is. Work of no project never stands among the projects. */
 function pickRows(rows: readonly Row[], metric: UsageMetric, keep: string | null): { shown: Row[]; rest: Row[] } {
     const sorted = byMetric(rows, metric);
+    const named = sorted.filter((row) => row.key !== NO_FOLDER);
 
     if (sorted.length <= MAX_SERIES) {
-        return { shown: sorted, rest: [] };
+        return { shown: named, rest: sorted.filter((row) => row.key === NO_FOLDER) };
     }
 
-    const shown = sorted.slice(0, MAX_SERIES - 1);
-    const kept = sorted.find((row) => row.key === keep);
+    const shown = named.slice(0, MAX_SERIES - 1);
+    const kept = named.find((row) => row.key === keep);
 
     if (kept !== undefined && !shown.includes(kept)) {
         shown[shown.length - 1] = kept;
     }
 
     return { shown, rest: sorted.filter((row) => !shown.includes(row)) };
+}
+
+function foldFigures(figures: readonly Figures[]): Figures {
+    return figures.length === 1 ? figures[0]! : sumFigures(figures, 'shared');
 }
 
 /* What the chart stacks, from the bottom up. */
@@ -116,16 +121,8 @@ export function seriesOf(view: UsageView, split: Breakdown, metric: UsageMetric,
             key: OTHER_KEY,
             members: rest.map((row) => row.key),
             color: OTHER_COLOR,
-            figures: sumFigures(
-                rest.map((row) => row.figures),
-                'shared'
-            ),
-            slots: view.slots.map((_, index) =>
-                sumFigures(
-                    folded.map((figures) => figures[index]!),
-                    'shared'
-                )
-            )
+            figures: foldFigures(rest.map((row) => row.figures)),
+            slots: view.slots.map((_, index) => foldFigures(folded.map((figures) => figures[index]!)))
         }
     ];
 }

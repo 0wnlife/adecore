@@ -26,7 +26,7 @@ The tabs hold the projects, the models, the providers with their accounts, and t
 
 ## Projects
 
-Projects are off until you set `projects`, since folders mean nothing in every app. The rows take their name and mark from `useProjectLook` of the [host](/agents-react/guide/host).
+Projects are off until you set `projects`, since folders mean nothing in every app. The rows take their name and mark from `useProjectLook` of the [host](/agents-react/guide/host). Work outside any folder, or in a folder that was removed, closes the list as Other. That row has no menu.
 
 Every project has a menu, behind the button on its row and under a right click. It holds "Show in chart", and what `projectActions` returns above that:
 

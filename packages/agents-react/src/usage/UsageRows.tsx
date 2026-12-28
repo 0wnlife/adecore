@@ -13,7 +13,7 @@ import { useMetricFormat, useMoney } from './money';
 import { useModelNames, useProjectLook } from './names';
 import { ProjectContextMenu, ProjectMenuButton, type ChartToggle } from './ProjectMenu';
 import { accountTint, coverProject, modelColors, type UsageFilter } from './series';
-import { byMetric, type Figures, type ModelRow, type ProjectRow, type ProviderRow, type UsageView } from './summary';
+import { byMetric, NO_FOLDER, type Figures, type ModelRow, type ProjectRow, type ProviderRow, type UsageView } from './summary';
 
 /* The columns are fixed, so the bars of every row start and end at the same place. A narrow page gives up the sessions first, then the share. */
 const ROW =
@@ -227,9 +227,12 @@ export function ProjectRows({ view, metric, filter, actions, onShow }: ProjectRo
         providers.flatMap((provider) => [provider, ...[...tints.keys()].filter((key) => key.startsWith(`${provider}\0`))]).map((key, index) => [key, index])
     );
 
+    const rows = byMetric(view.projects, metric);
+
     return (
         <List label={t('tabs.projects')}>
-            {byMetric(view.projects, metric).map((row) => {
+            {[...rows.filter((row) => row.key !== NO_FOLDER), ...rows.filter((row) => row.key === NO_FOLDER)].map((row) => {
+                const inProject = row.key !== NO_FOLDER;
                 const shown = filter?.split === 'projects' && filter.members.length === 1 && filter.members[0] === row.key;
 
                 return (
@@ -242,9 +245,8 @@ export function ProjectRows({ view, metric, filter, actions, onShow }: ProjectRo
                         top={topOf(view.projects, metric)}
                         colors={colors}
                         order={order}
-                        // Work outside any folder has nothing to open.
-                        actions={(row.key === '' ? null : actions?.(row.project)) ?? null}
-                        chart={onShow === null ? null : { shown, toggle: () => onShow(shown ? null : row.key) }}
+                        actions={(inProject ? actions?.(row.project) : null) ?? null}
+                        chart={onShow === null || !inProject ? null : { shown, toggle: () => onShow(shown ? null : row.key) }}
                     />
                 );
             })}

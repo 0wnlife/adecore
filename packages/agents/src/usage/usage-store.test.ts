@@ -6,6 +6,7 @@ import { aggregate } from './aggregate.ts';
 import { decodeHistory, encodeEntry, type HistoryEntry } from './history-file.ts';
 import { decodeIndex, type UsageIndex } from './index-file.ts';
 import { PriceBook } from './pricing.ts';
+import { ProjectResolver } from './projects.ts';
 import { foldByKey, type UsageRecord } from './record.ts';
 import type { UsageRootPath } from './roots.ts';
 import type { ScanState } from './scan-state.ts';
@@ -140,7 +141,7 @@ describe('the usage store', () => {
         expect(before).toHaveLength(5);
 
         const payload = { from: '2026-09-10', to: '2026-09-10', resolution: 'day', timeZone: 'UTC' } as const;
-        const expected = await aggregate(before, payload, new PriceBook(home, false), []);
+        const expected = await aggregate(before, payload, new PriceBook(home, false), new ProjectResolver([]));
         const service = new UsageService({ home, roots, allowPriceFetch: false, knownProjects: async () => [] });
         const summary = await service.summary(payload);
         service.stop();

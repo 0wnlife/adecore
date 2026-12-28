@@ -5,7 +5,7 @@ import type { AgentEvent, AgentSink } from '../events.ts';
 import { accountOfRecord, aggregate } from './aggregate.ts';
 import { ExchangeRates } from './exchange.ts';
 import { PriceBook } from './pricing.ts';
-import type { KnownProject } from './projects.ts';
+import { ProjectResolver, type KnownProject } from './projects.ts';
 import type { UsageRecord } from './record.ts';
 import type { UsageRootPath } from './roots.ts';
 import { UsageScanner, type ScanReport, type UsageScannerOptions } from './scanner.ts';
@@ -100,7 +100,12 @@ export class UsageService {
         await this.fresh();
 
         const records = this.scanner.records();
-        const { buckets, models, projects, providers, slots, sessions } = await aggregate(records, payload, this.prices, await this.knownProjects());
+        const { buckets, models, projects, providers, slots, sessions } = await aggregate(
+            records,
+            payload,
+            this.prices,
+            new ProjectResolver(await this.knownProjects())
+        );
 
         return {
             from: payload.from,
