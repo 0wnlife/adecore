@@ -137,6 +137,7 @@ The title bar, the rails and the status bar share the well, with no line between
 
 - Another color fades in, and `null` fades the light out. Under reduced motion both change at once.
 - With a color or `null`, the lines, the hover and the pressed step of the buttons on the rails are layers the light shines through, and so is the sheet's hairline, which looks the same on the bare well.
+- A sidebar with `sidebarPlacement="outside"` stands on the light as well: it gets the same layers and its `--surface` is transparent. A `SlidingColumn` in it takes `edge={false}` and no `gap`, since the sheet's edge is the line beside it.
 - Leave `glow` out and the workspace draws none of this.
 
 The theme holds its strength in `--workspace-glow-strength` and the hairline in `--workspace-edge`, for light and dark apart.

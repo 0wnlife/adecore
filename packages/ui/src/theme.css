@@ -1186,7 +1186,8 @@
         opacity: 0.24;
         mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' seed='0' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 3 0 0 0 -1.4'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23n)'/%3E%3C/svg%3E") intersect, radial-gradient(circle 360px at 182px 23px, black, transparent);
     }
-    .ade-workspace[data-glow] > .ade-workspace-edge {
+    .ade-workspace[data-glow] > .ade-workspace-edge,
+    .ade-workspace[data-glow][data-sidebar-placement="outside"] > .ade-workspace-sidebar {
         --separator: var(--workspace-edge);
         --border: var(--workspace-edge);
         --surface-hover: color-mix(in srgb, var(--text) 8%, transparent);
@@ -1196,6 +1197,8 @@
     .ade-workspace[data-glow] > .ade-workspace-edge,
     .ade-workspace[data-glow] > .ade-workspace-edge :is(.ade-workspace-rail, .ade-workspace-status-bar),
     .ade-workspace[data-glow][data-sidebar-placement="outside"] > .ade-workspace-sidebar { background: transparent; }
+    /* What paints the sidebar's own surface, such as a sliding column, would cover the glow. */
+    .ade-workspace[data-glow][data-sidebar-placement="outside"] > .ade-workspace-sidebar { --surface: transparent; }
     .ade-workspace[data-glow] > .ade-workspace-sheet { box-shadow: 0 0 0 1px var(--workspace-edge), var(--sheet-shadow); }
     .ade-workspace[data-glow][data-layout="roomy"] > .ade-workspace-sheet { box-shadow: 0 0 0 1px var(--workspace-edge); }
     /* The flat corners would cover the glow, and a clip of the sheet brings back the unpainted tiles. So a corner is an
