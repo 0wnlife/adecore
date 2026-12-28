@@ -151,6 +151,11 @@ function mcpServersNote(servers: readonly UnavailableMcpServer[]): string {
     ].join(' ');
 }
 
+/* An agent that was woken has more than one row, all under the CLI's own id of it. */
+function agentKey(row: ChatSubagentItem): string {
+    return row.native?.agentId ?? row.id;
+}
+
 interface ProjectorOptions {
     // How the CLI is named in the notes a stopped process leaves behind.
     providerName: string;
@@ -175,6 +180,8 @@ export class ThreadProjector {
     private taskToolUseId: string | null = null;
     // Per subagent item: how much of its own work the thread already keeps.
     private readonly budgets = new Map<string, { items: number; textBytes: number }>();
+    // What an agent handed over in a call of its own, by `agentKey`, until it settles; the thread may keep no row of that call.
+    private readonly handedOver = new Map<string, string>();
     private readonly pendingMetadata = new Map<string, { model?: string; start?: Extract<BackendEvent, { type: 'task.started' }> }>();
     // Calls whose command runs on past the turn that made them, so settling that turn leaves their rows running.
     private readonly backgroundCalls = new Set<string>();
@@ -203,6 +210,7 @@ export class ThreadProjector {
         this.taskSummary = null;
         this.taskToolUseId = null;
         this.budgets.clear();
+        this.handedOver.clear();
         this.pendingMetadata.clear();
         this.backgroundCalls.clear();
         this.backgroundTasks.clear();
@@ -332,6 +340,8 @@ export class ThreadProjector {
 
                     break;
                 }
+
+                this.keepReport(generation, event);
 
                 if (event.parentRef === null) {
                     this.closeThinking(events);
@@ -487,8 +497,13 @@ export class ThreadProjector {
                     this.taskToolUseId = row.toolUseId;
                 }
 
-                this.settleBackgroundSubagent(row, event, events);
-                this.settleOtherRuns(row, event, events);
+                this.settleBackgroundSubagent(row, event, report, events);
+                this.settleOtherRuns(row, event, report, events);
+
+                if (row !== null) {
+                    this.handedOver.delete(agentKey(row));
+                }
+
                 this.settleLaunchedCall(generation, event, events);
 
                 break;
@@ -1181,28 +1196,35 @@ export class ThreadProjector {
         );
     }
 
+    /* Keeps the report of a `SubagentHandback` call, also where the thread draws no more of what its agent does. */
+    private keepReport(generation: number, event: Extract<BackendEvent, { type: 'tool.started' }>): void {
+        const agent = event.name === 'SubagentHandback' && event.parentRef !== null ? this.subagent(generation, event.parentRef) : null;
+        const message = isRecord(event.input) ? event.input.message : undefined;
+
+        if (agent !== null && typeof message === 'string') {
+            this.handedOver.set(agentKey(agent), message.trim());
+        }
+    }
+
     /* What a task that ended has to say: the summary it came with, or else the report its agent handed over in a call of its own. */
     private reportOf(row: ChatSubagentItem | null, event: Extract<BackendEvent, { type: 'task.done' }>): string {
         const summary = event.summary?.trim() ?? '';
 
-        if (summary !== '' || row === null) {
-            return summary;
-        }
-
-        const call = this.thread.list().findLast((item) => item.kind === 'tool' && item.name === 'SubagentHandback' && item.parentToolUseId === row.toolUseId);
-        const input = call?.kind === 'tool' && isRecord(call.input) ? call.input : {};
-
-        return typeof input.message === 'string' ? input.message.trim() : '';
+        return summary === '' && row !== null ? (this.handedOver.get(agentKey(row)) ?? '') : summary;
     }
 
     /* The notification a background agent settles with; its report is the last text it wrote. */
-    private settleBackgroundSubagent(item: ChatSubagentItem | null, event: Extract<BackendEvent, { type: 'task.done' }>, events: ChatEvent[]): void {
+    private settleBackgroundSubagent(
+        item: ChatSubagentItem | null,
+        event: Extract<BackendEvent, { type: 'task.done' }>,
+        full: string,
+        events: ChatEvent[]
+    ): void {
         if (!item) {
             return;
         }
 
         this.settleCallsOf(item, events);
-        const full = this.reportOf(item, event);
         const line = full === '' ? null : summaryLine(full);
         // The row says in one line what the agent did. When the CLI put its whole report in the
         // summary, that report is the best one this row will ever get: it goes behind the fold.
@@ -1244,7 +1266,7 @@ export class ThreadProjector {
      * A message that wakes an agent whose row still runs, as one waiting on an agent of its own, opens a
      * second row, and the CLI names only that one when the agent ends. The end is the agent's, so every row of it settles.
      */
-    private settleOtherRuns(row: ChatSubagentItem | null, event: Extract<BackendEvent, { type: 'task.done' }>, events: ChatEvent[]): void {
+    private settleOtherRuns(row: ChatSubagentItem | null, event: Extract<BackendEvent, { type: 'task.done' }>, report: string, events: ChatEvent[]): void {
         const agentId = event.taskId ?? row?.native?.agentId;
 
         if (!agentId) {
@@ -1259,7 +1281,7 @@ export class ThreadProjector {
             );
 
         for (const other of others) {
-            this.settleBackgroundSubagent(other, event, events);
+            this.settleBackgroundSubagent(other, event, report, events);
         }
     }
 

@@ -182,6 +182,17 @@ describe('ThreadProjector', () => {
         expect(handed.turn).toMatchObject({ label: 'Eleven files.' });
 
         expect(settle().turn).toMatchObject({ label: 'Look around' });
+
+        // Past the cap the thread keeps no row of the call, and the report must not go with it.
+        const calls = Array.from({ length: 250 }, (_, i): BackendEvent => ({
+            type: 'tool.started',
+            ref: `toolu_${i}`,
+            name: 'Read',
+            input: {},
+            parentRef: 'toolu_agent'
+        }));
+        const capped = settle(...calls, { type: 'tool.started', ref: 'toolu_hand', name: 'SubagentHandback', input: { message }, parentRef: 'toolu_agent' });
+        expect(capped.row).toMatchObject({ itemsTruncated: true, result: message });
     });
 
     test('a turn the CLI opens without a task behind it has no label, and the summary is used once', () => {
@@ -934,11 +945,14 @@ describe('subagents', () => {
 
         expect(thread.get('1:toolu_agent')).toMatchObject({ status: 'running' });
 
-        project({ type: 'task.done', ref: 'toolu_send', taskId: 'aA', summary: 'A finished', ok: true });
+        project(
+            { type: 'tool.started', ref: 'toolu_hand', name: 'SubagentHandback', input: { message: 'A finished' }, parentRef: 'toolu_agent' },
+            { type: 'task.done', ref: 'toolu_send', taskId: 'aA', summary: null, ok: true }
+        );
 
         const rows = thread.list().filter((item) => item.kind === 'subagent' && item.native?.agentId === 'aA');
         expect(rows.filter((item) => item.kind === 'subagent' && item.status === 'running')).toEqual([]);
-        expect(thread.get('1:toolu_agent')).toMatchObject({ status: 'done', summary: 'A finished', finishedAt: expect.any(Number) });
+        expect(thread.get('1:toolu_agent')).toMatchObject({ status: 'done', summary: 'A finished', result: 'A finished', finishedAt: expect.any(Number) });
     });
 
     test('a subagent woken after its CLI started again writes into the row it had, not into nothing', () => {
@@ -1123,6 +1137,18 @@ describe('an agent a subagent opened', () => {
 
         expect(thread.get('1:toolu_leaf')).toMatchObject({ status: 'done', result: 'PONG' });
         expect(thread.get('1:toolu_mid')).toMatchObject({ status: 'running' });
+    });
+
+    test('says what it handed over in a call the thread does not draw', () => {
+        const { thread, project } = setup();
+        project(
+            ...launch(),
+            { type: 'tool.started', ref: 'toolu_hand', name: 'SubagentHandback', input: { message: 'PONG, twice' }, parentRef: 'toolu_leaf' },
+            { type: 'task.done', ref: 'toolu_leaf', taskId: 'a-leaf', summary: null, ok: true }
+        );
+
+        expect(thread.get('1:toolu_hand')).toBeUndefined();
+        expect(thread.get('1:toolu_leaf')).toMatchObject({ status: 'done', summary: 'PONG, twice', result: 'PONG, twice' });
     });
 
     test('a turn a person stops takes a foreground grandchild down with its foreground parent', () => {
