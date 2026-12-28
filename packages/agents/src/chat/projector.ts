@@ -673,9 +673,9 @@ export class ThreadProjector {
             } else if (item.kind === 'question' && item.state === 'pending' && dropRequests) {
                 events.push(this.thread.upsert({ ...item, state: 'cancelled' }));
             } else if (item.kind === 'tool' && item.state === 'running' && (processGone || !this.callOutlivesTurn(item))) {
-                events.push(this.thread.upsert(this.ended({ ...item, state: 'error' })));
+                events.push(this.thread.upsert(this.ended({ ...item, state: 'error', stopped: true })));
             } else if (item.kind === 'subagent' && item.status === 'running' && (processGone || !this.outlivesTurn(item))) {
-                events.push(this.thread.upsert({ ...item, status: 'failed', finishedAt: this.now() }));
+                events.push(this.thread.upsert({ ...item, status: 'failed', stopped: true, finishedAt: this.now() }));
             }
         }
     }
@@ -848,6 +848,10 @@ export class ThreadProjector {
             item.outputRef = previous.outputRef;
         }
 
+        if (previous?.stopped) {
+            item.stopped = previous.stopped;
+        }
+
         const changes = event.changes ?? previous?.changes;
 
         if (changes) {
@@ -874,8 +878,15 @@ export class ThreadProjector {
             }
         }
 
-        const settled: ChatToolItem = { ...tool, output: event.output ?? tool.output, state: event.state, ...(event.stopped ? { stopped: true } : {}) };
+        const settled: ChatToolItem = { ...tool, output: event.output ?? tool.output, state: event.state };
         delete settled.progress;
+
+        // Only this answer says whether the call was cut off, also for one that was marked so before it answered.
+        if (event.stopped) {
+            settled.stopped = true;
+        } else {
+            delete settled.stopped;
+        }
 
         // A stored whole of an earlier output would answer for this one.
         if (event.output != null) {
@@ -996,6 +1007,7 @@ export class ThreadProjector {
             prompt: previous?.prompt ?? str(input.prompt),
             background: previous?.background ?? input.run_in_background === true,
             status: previous?.status ?? 'running',
+            ...(previous?.stopped ? { stopped: true } : {}),
             startedAt: previous?.startedAt ?? now,
             finishedAt: previous?.finishedAt ?? null,
             summary: previous?.summary ?? null,
@@ -1054,7 +1066,7 @@ export class ThreadProjector {
                 subagentType: item.subagentType ?? event.subagentType,
                 prompt: item.prompt ?? event.prompt,
                 background: event.background,
-                ...(resumed ? { status: 'running', startedAt: this.now(), finishedAt: null } : {}),
+                ...(resumed ? { status: 'running', stopped: undefined, startedAt: this.now(), finishedAt: null } : {}),
                 ...(event.taskId || event.threadId
                     ? {
                           native: {
@@ -1159,6 +1171,7 @@ export class ThreadProjector {
             this.thread.upsert({
                 ...item,
                 status: event.state === 'error' ? 'failed' : 'done',
+                ...(event.stopped ? { stopped: true } : {}),
                 finishedAt: this.now(),
                 result: report.text ?? item.result,
                 usage: report.usage ?? item.usage
@@ -1190,6 +1203,7 @@ export class ThreadProjector {
             this.thread.upsert({
                 ...item,
                 status: event.ok ? 'done' : 'failed',
+                ...(event.stopped ? { stopped: true } : {}),
                 finishedAt: this.now(),
                 summary: line ?? item.summary,
                 result,
@@ -1203,7 +1217,7 @@ export class ThreadProjector {
     private settleCallsOf(agent: ChatSubagentItem, events: ChatEvent[]): void {
         for (const item of this.thread.list()) {
             if (item.kind === 'tool' && item.state === 'running' && item.parentToolUseId === agent.toolUseId && !this.backgroundCalls.has(item.id)) {
-                events.push(this.thread.upsert(this.ended({ ...item, state: 'error' })));
+                events.push(this.thread.upsert(this.ended({ ...item, state: 'error', stopped: true })));
             }
         }
     }

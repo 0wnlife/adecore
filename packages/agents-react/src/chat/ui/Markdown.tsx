@@ -1,4 +1,4 @@
-import { FileIcon, Icon, ScrollArea } from '@adecore/ui';
+import { FileIcon, Icon, ScrollArea, Tooltip } from '@adecore/ui';
 import clsx from 'clsx';
 import { Zap } from 'lucide-react';
 import { createContext, memo, useContext, useState, type ComponentProps, type MouseEvent, type ReactNode } from 'react';
@@ -6,12 +6,14 @@ import type { Components, ExtraProps, Options } from 'react-markdown';
 import remarkBreaks from 'remark-breaks';
 import { MarkGlyph } from '../../agents/AgentIcon';
 import { useChatHost, type ChatHost, type FileRef, type ShellCodeBlockContext } from '../../host/host';
+import { useHostCommitLink } from '../../host/host-hooks';
 import type { ReferenceToken } from '../mentions';
 import { MENTION_TONE, SKILL_TONE, TOKEN_ICON } from './chips';
 import { CodeStreamingContext } from './code-streaming';
 import { CodeBlock } from './CodeBlock';
 import { DisplayImage } from './DisplayImage';
 import { useFileLinkCwd, useFileLinkScopeId, useFileLinkTarget, useOpenFileLink } from './file-links';
+import { linkText } from './link-text';
 import { fileUrlTransform, isFileHref, webUrlTransform } from './link-url';
 import { createMarkdownBlockSplitter } from './markdown-blocks';
 import { messageVariant, parseMarkdown } from './markdown-cache';
@@ -23,6 +25,8 @@ import { CHIP_TAG, rehypeChips, rehypeNamedReferences, remarkImageChips, type Ch
 import { rehypeFadeWords } from './rehype-fade';
 import { remarkChatGfm } from './remark-chat-gfm';
 import { remarkHtmlAsText, remarkLineBreakTags } from './remark-html-as-text';
+import { repoLink } from './repo-link';
+import { RepoChip } from './RepoChip';
 
 type ShellCodeBlockReply = Pick<ShellCodeBlockContext, 'scopeId' | 'chatId' | 'itemId'> & { streaming: boolean };
 
@@ -179,9 +183,43 @@ function FileLink({ target, className, children }: { target: FileRef; className?
     );
 }
 
+// A number or a word of these letters alone is hardly ever a commit, and each hash is a question to the host.
+const COMMIT_HASH = /^(?=.*[a-f])(?=.*\d)[0-9a-f]{7,40}$/;
+
+/* A hash an agent wrote down, which opens its commit where the host has it. */
+function CommitCode({ hash, cwd, scopeId }: { hash: string; cwd: string; scopeId: string }) {
+    const commit = useHostCommitLink(hash, cwd, scopeId);
+
+    if (commit === null) {
+        return <PlainCode text={hash} />;
+    }
+
+    return (
+        <Tooltip label={commit.subject === '' ? hash : commit.subject}>
+            <button type="button" className="cursor-pointer text-left text-accent select-text" data-commit={hash} onClick={() => commit.open()}>
+                <code className={clsx(INLINE_CODE, 'hover:underline')}>{hash}</code>
+            </button>
+        </Tooltip>
+    );
+}
+
+/* Set for the words of a link, where code is no link of its own: a button may not stand inside an anchor. */
+const InLinkContext = createContext(false);
+
 /* Inline code, which is a file reference often enough that it is worth asking every time. */
 function InlineCode({ text }: { text: string }) {
+    const inLink = useContext(InLinkContext);
     const target = useFileLinkTarget(text);
+    const cwd = useFileLinkCwd();
+    const scopeId = useFileLinkScopeId();
+
+    if (inLink) {
+        return <PlainCode text={text} />;
+    }
+
+    if (cwd !== null && scopeId !== null && COMMIT_HASH.test(text)) {
+        return <CommitCode hash={text} cwd={cwd} scopeId={scopeId} />;
+    }
 
     if (target === null) {
         return <PlainCode text={text} />;
@@ -215,19 +253,27 @@ function hrefPath(href: string): string {
 function MarkdownLink({ href, children }: { href?: string; children?: ReactNode }) {
     const target = useFileLinkTarget(hrefPath(href ?? ''));
 
-    if (target !== null) {
-        return (
-            <FileLink target={target} className="text-accent underline underline-offset-2">
-                {children}
-            </FileLink>
-        );
-    }
-
-    // A file nothing here can open is no address a browser should follow.
-    return <ExternalLink href={href !== undefined && isFileHref(href) ? '' : href}>{children}</ExternalLink>;
+    return (
+        <InLinkContext value>
+            {target !== null ? (
+                <FileLink target={target} className="text-accent underline underline-offset-2">
+                    {children}
+                </FileLink>
+            ) : (
+                // A file nothing here can open is no address a browser should follow.
+                <ExternalLink href={href !== undefined && isFileHref(href) ? '' : href}>{children}</ExternalLink>
+            )}
+        </InLinkContext>
+    );
 }
 
 function ExternalLink({ href, children }: { href?: string; children?: ReactNode }) {
+    const repo = href === undefined ? null : repoLink(href);
+
+    if (repo !== null) {
+        return <RepoChip link={repo} url={href!} text={linkText(children)} />;
+    }
+
     return (
         <a href={href} target="_blank" rel="noreferrer">
             {children}

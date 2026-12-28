@@ -334,10 +334,14 @@ export const ChatSubagentSummarySchema = z.object({
     // Empty when the call named neither the work nor a type.
     title: z.string(),
     status: ChatSubagentStatusSchema,
+    // Set on one in `failed` that was cut off, as on its item.
+    stopped: z.boolean().optional(),
     origin: z.enum(['native', HOST_TASK_ORIGIN]).optional(),
     childId: z.string().optional(),
     // Set for an agent a subagent opened, with the id of that subagent's own call.
-    parentToolUseId: z.string().optional()
+    parentToolUseId: z.string().optional(),
+    // Set while one of the CLI's own runs and the CLI named it, so it can be stopped on its own.
+    native: z.object({ agentId: z.string() }).optional()
 });
 export type ChatSubagentSummary = z.infer<typeof ChatSubagentSummarySchema>;
 
@@ -659,7 +663,7 @@ export const ChatToolItemSchema = z.object({
     input: z.unknown(),
     output: z.string().nullable(),
     state: ChatToolStateSchema,
-    // Set on a call in `error` that ended because a person stopped it, not because it failed.
+    // Set on a call in `error` that was cut off by a stop, the end of its turn or a process that ended, not one that failed.
     stopped: z.boolean().optional(),
     // Set for a tool call made by a subagent, with the id of the Task call that spawned it.
     parentToolUseId: z.string().nullable(),
@@ -708,6 +712,8 @@ export const ChatSubagentItemSchema = z.object({
     // Whether it runs beside the turn instead of blocking it, so the turn can end before it does.
     background: z.boolean(),
     status: ChatSubagentStatusSchema,
+    // Set on one in `failed` that was cut off by a stop, the end of its turn or a process that ended, not one that failed.
+    stopped: z.boolean().optional(),
     startedAt: z.number(),
     finishedAt: z.number().nullable(),
     // What the CLI says it is doing while it runs, and what it says came of it once it settled.

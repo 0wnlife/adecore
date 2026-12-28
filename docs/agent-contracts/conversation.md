@@ -22,7 +22,7 @@ The fields a client reads most:
 | `queue`, `queuePaused`                  | Messages sent during a turn, in send order, each a `ChatQueuedMessage`.                                  |
 | `queueHeld`                             | Set while the queue waits for work of the process to end before a change to the chat applies. Its `task` is the background task in the way, when it is one. |
 | `background`, `delegating`              | Shell commands and monitors the CLI keeps running, each a `ChatBackgroundTask` (`ChatBackgroundTaskSchema`), and whether its own subagent still works. |
-| `subagents`                             | The subagents at work and those that settled since the last message, in thread order, each a `ChatSubagentSummary` (`ChatSubagentSummarySchema`), at most `CHAT_SUBAGENT_LIMITS.perChat`. A nested one names the call of its parent in `parentToolUseId`. |
+| `subagents`                             | The subagents at work and those that settled since the last message, in thread order, each a `ChatSubagentSummary` (`ChatSubagentSummarySchema`), at most `CHAT_SUBAGENT_LIMITS.perChat`. A nested one names the call of its parent in `parentToolUseId`. A running one has `native` once its CLI named it. |
 | `requests`                              | The approvals and questions waiting on a person, oldest first, at most `CHAT_REQUEST_LIMITS.perChat`.    |
 | `usage`                                 | `ChatUsage` (`ChatUsageSchema`): context tokens, context window, cost, turns and an estimated context `breakdown`. `cacheTtlMs` and `cacheExpiresAt` give the prompt cache lifetime when the CLI reports it. `contextPending` is set after a compaction whose CLI named no size: the context tokens read 0 until the next count. |
 | `limit`, `resumeAt`, `resumeAtReset`    | The limit the last turn stopped on, when the host resumes, and the chat's switch for that.               |
@@ -74,7 +74,9 @@ The parts of an item have their own types:
 
 A running tool's `progress.output` holds only the last `TOOL_OUTPUT_TAIL` UTF-16 units. A tool `delta` carries only the new text, so grow the output with `appendToolOutput(output, text)`, which cuts it as the host does. Once the call settles, `output` replaces the progress.
 
-A tool in `error` with `stopped` ended because a person stopped the turn while it ran, not because it failed. Draw it neutral and leave it out of a count of failed calls; a client that ignores the field shows it as failed.
+A tool in `error` with `stopped` was cut off: a person stopped it, or its turn or process ended while it ran. It did not fail. Draw it neutral and leave it out of a count of failed calls; a client that ignores the field shows it as failed.
+
+A subagent in `failed` with `stopped` was cut off the same way, on its item and in `ChatInfo.subagents`. Draw it as stopped and leave it out of a count of failures. A canceled task of the host carries no `stopped`; the task itself says it was canceled.
 
 A `thinking` item with `stopped` was cut off: the turn was stopped or failed, or the process ended, before the thought finished. Say so where it shows how long it thought; a client that ignores the field shows it as a finished thought.
 

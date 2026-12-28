@@ -54,8 +54,8 @@ export { limitView } from './logic/limit';
 export { type ChatState, chatStateOf } from './logic/chat-state';
 export { summarizeGroup, deriveTimelineRows } from './logic/timeline';
 export { todosOf } from './logic/todos';
-export { type TimelineRow, type SubagentBranch, type TodoItem } from '../host/timeline-row';
-export { toolSummary, type FileChange } from './logic/tools';
+export { type TimelineRow, type SubagentBranch, type TodoItem, type TurnCounts } from '../host/timeline-row';
+export { toolLine, toolSummary, type FileChange } from './logic/tools';
 
 export {
     workflowPhases,

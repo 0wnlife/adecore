@@ -43,7 +43,7 @@ import {
     EARLIER_ROW
 } from '../logic/scrubber';
 import { createTimedRowKeeper, timedRowsOf, withTimedRows } from '../logic/thread-cards';
-import { createRowKeeper, createTimelineDeriver, findSubagentBranch, latestCardOf } from '../logic/timeline';
+import { createRowKeeper, createTimelineDeriver, findSubagentBranch, latestCardOf, opensByItself } from '../logic/timeline';
 import {
     EMPTY_TARGET,
     readTimelineTarget,
@@ -79,14 +79,14 @@ import { QuoteButton } from './QuoteButton';
 import { ReferenceLookupContext } from './reference-lookup';
 import { UiReplyNavigationContext } from './reply-context';
 import { ReplyHeader } from './rows/MessageRows';
-import { FOLLOW_THRESHOLD_PX, replyHeader } from './rows/row-rhythm';
+import { FOLLOW_THRESHOLD_PX, replyGoesOn, replyHeader } from './rows/row-rhythm';
 import { RowContainer } from './rows/RowContainer';
 import { Row, type RowProps } from './rows/Rows';
 import { Scrubber, type CardChat } from './Scrubber';
 import { ThreadReferenceContext, useThreadReferenceLookup } from './thread-references';
 import { useTimelineVirtualizer } from './timeline-virtualizer';
 import { TimelineMenuPopup } from './TimelineMenu';
-import { useToggleSet } from './useToggleSet';
+import { useOpenCalls, useToggleSet } from './useToggleSet';
 import { VisualDialogs } from './VisualDialogs';
 import { WelcomeGreeting } from './Welcome';
 
@@ -171,7 +171,19 @@ function EmptyThread({ chatId }: { chatId: string }) {
  * A row of the thread behind the chapter line of its bookmark. A message, the only row that takes a
  * bookmark, gets its actions under it; every other row carries a bookmark only for a reply it folds.
  */
-function MarkableRow({ row, chatId, bookmark, children }: { row: TimelineRow; chatId: string; bookmark: ChatBookmark | null; children: ReactNode }) {
+function MarkableRow({
+    row,
+    chatId,
+    bookmark,
+    goesOn,
+    children
+}: {
+    row: TimelineRow;
+    chatId: string;
+    bookmark: ChatBookmark | null;
+    goesOn: boolean;
+    children: ReactNode;
+}) {
     if (row.kind !== 'user' && row.kind !== 'assistant') {
         return (
             <>
@@ -184,9 +196,9 @@ function MarkableRow({ row, chatId, bookmark, children }: { row: TimelineRow; ch
     return (
         <>
             <BookmarkMarker chatId={chatId} itemId={row.id} bookmark={bookmark} />
-            <div className="group/message">
+            <div className="group/message relative">
                 {children}
-                <MessageActions chatId={chatId} row={row} />
+                <MessageActions chatId={chatId} row={row} floating={goesOn} />
             </div>
         </>
     );
@@ -194,6 +206,7 @@ function MarkableRow({ row, chatId, bookmark, children }: { row: TimelineRow; ch
 
 interface ThreadRowProps extends Omit<RowProps, 'openConversation'> {
     previous: TimelineRow | null;
+    next: TimelineRow | null;
     index: number;
     top: number;
     measure: (element: HTMLDivElement | null) => void;
@@ -203,8 +216,9 @@ interface ThreadRowProps extends Omit<RowProps, 'openConversation'> {
 }
 
 /* Memoized with stable props, so a streamed word or a scroll draws only the rows it changed. */
-const ThreadRow = memo(function ThreadRow({ row, previous, index, top, measure, chatId, flashNonce, bookmark, ...actions }: ThreadRowProps) {
-    const header = replyHeader(row, previous, useChatHost().saidBy !== undefined);
+const ThreadRow = memo(function ThreadRow({ row, previous, next, index, top, measure, chatId, flashNonce, bookmark, ...actions }: ThreadRowProps) {
+    const hostSpeaks = useChatHost().saidBy !== undefined;
+    const header = replyHeader(row, previous, hostSpeaks);
 
     return (
         <RowContainer row={row} previous={previous} index={index} top={top} ref={measure}>
@@ -214,7 +228,7 @@ const ThreadRow = memo(function ThreadRow({ row, previous, index, top, measure, 
                     <ReplyHeader chatId={chatId} at={header.at} />
                 </div>
             )}
-            <MarkableRow row={row} chatId={chatId} bookmark={bookmark}>
+            <MarkableRow row={row} chatId={chatId} bookmark={bookmark} goesOn={replyGoesOn(row, next, hostSpeaks)}>
                 <Row row={row} chatId={chatId} {...actions} />
             </MarkableRow>
         </RowContainer>
@@ -301,6 +315,8 @@ export function Timeline({
     }, []);
 
     const groups = useToggleSet(stopFollowing);
+    const { add: addGroup, remove: removeGroup } = groups;
+    const calls = useOpenCalls(addGroup);
     const turns = useToggleSet(stopFollowing);
     const subagents = useToggleSet(stopFollowing);
     const scrollGeometry = useRef({ top: 0, height: 0, viewport: 0 });
@@ -351,6 +367,7 @@ export function Timeline({
             order.map((id) => items[id]!),
             {
                 expandedGroups: groups.ids,
+                openCalls: calls.ids,
                 expandedTurns: turns.ids,
                 expandedSubagents: subagents.ids,
                 activeTurnId,
@@ -367,6 +384,7 @@ export function Timeline({
         order,
         items,
         groups.ids,
+        calls.ids,
         turns.ids,
         subagents.ids,
         activeTurnId,
@@ -695,7 +713,8 @@ export function Timeline({
                 return virtualizer.getVirtualItems().find((virtualRow) => virtualRow.end > top)?.index ?? 0;
             },
             openTurn: turns.add,
-            openGroup: groups.add,
+            // In the set of one that opens by itself, an id means a person closed it.
+            openGroup: (id) => (opensByItself(id) ? removeGroup(id) : addGroup(id)),
             openSubagent: subagents.add,
             // A row already on screen stays put; the find scrolls to the match itself once it is drawn.
             scrollToRow: (index) => {
@@ -709,7 +728,7 @@ export function Timeline({
             coveredHeight: () => coveredHeightRef.current,
             stopFollowing
         }),
-        [chatId, onMainAgent, rows, items, order, virtualizer, turns.add, groups.add, subagents.add, stopFollowing]
+        [chatId, onMainAgent, rows, items, order, virtualizer, turns.add, addGroup, removeGroup, subagents.add, stopFollowing]
     );
 
     const chatFind = useHostTimelineFind(findOptions);
@@ -902,7 +921,8 @@ export function Timeline({
         const { turnId, target } = revealing;
         const changes = target === 'changes' ? rows.findIndex((row) => row.kind === 'changed-files' && row.turnId === turnId) : -1;
         const opening = order?.map((id) => items?.[id]).find((item) => item?.kind === 'user' && item.turnId === turnId);
-        const found = changes !== -1 ? changes : rows.findIndex((row) => row.id === opening?.id || row.id === `start-${turnId}` || row.id === `fold-${turnId}`);
+        const openers = [opening?.id, `start-${turnId}`, `fold-${turnId}`, `working-${turnId}`];
+        const found = changes !== -1 ? changes : rows.findIndex((row) => openers.includes(row.id));
 
         if (found !== -1) {
             // Clears the pending turn jump once the target row is mounted and scrolled into view.
@@ -1095,6 +1115,7 @@ export function Timeline({
                                                                     key={row.id}
                                                                     row={row}
                                                                     previous={virtualRow.index > 0 ? rows[virtualRow.index - 1]! : null}
+                                                                    next={rows[virtualRow.index + 1] ?? null}
                                                                     index={virtualRow.index}
                                                                     top={virtualRow.start}
                                                                     measure={measureElement}
@@ -1103,6 +1124,7 @@ export function Timeline({
                                                                     flashNonce={flash !== null && flashedRow === row.id ? flash.nonce : null}
                                                                     bookmark={marks.get(row.id) ?? null}
                                                                     toggleGroup={groups.toggle}
+                                                                    toggleCall={calls.toggle}
                                                                     toggleTurn={turns.toggle}
                                                                     toggleSubagent={subagents.toggle}
                                                                     openSubagent={openSubagent}

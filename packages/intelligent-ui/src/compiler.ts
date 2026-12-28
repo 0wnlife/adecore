@@ -2,11 +2,12 @@ import { type z } from 'zod';
 import { uiActionProp, uiActionTarget, uiLocalState, uiStateHolds } from './actions.ts';
 import { UI_COMPONENT_ALIASES, UI_TEXT_PROPS } from './aliases.ts';
 import { safeKey, UI_LIMITS, UiBudget, UiFailure, type UiLimits } from './budget.ts';
-import { isUiComponent, UI_CATALOG, UI_CATALOG_VERSION } from './catalog.ts';
+import { isUiComponent, UI_ANNOUNCED, UI_CATALOG, UI_CATALOG_VERSION } from './catalog.ts';
 import { unreadableEventTime } from './event-warning.ts';
 import { evaluateUiExpression, type UiExpression, type UiValue } from './expression.ts';
-import { uiChildrenFallback, uiNodeFallback, uiPlainText } from './fallback.ts';
+import { uiChildrenFallback, uiFallback, uiPlainText } from './fallback.ts';
 import { evaluateInScope } from './interpreter.ts';
+import { gatherUiSections, isUiImageLine, lowerUiMarkdown, uiHasAttachedImage, uiImageSource } from './markdown.ts';
 import { clipped, normalizeUiProps, uiPropsMessage, uiSchemaDef, type UiNormalEntry } from './normalize.ts';
 import { aliasedProp } from './prop-alias.ts';
 import type { UiBlock, UiNode, UiQuery } from './protocol.ts';
@@ -16,7 +17,8 @@ import { parseUiSyntax, uiDiagnostic, type UiSyntaxNode } from './syntax.ts';
 // The info string a fence carries when the host names none of its own.
 export const UI_FENCE_LANGUAGE = 'ui';
 
-export const UI_REPLY_LIMITS = { blocks: 16, characters: 262144, nodes: 2048, milliseconds: 0 } as const;
+// `images` is how many of the blocks may come from Markdown images, so pictures never take the place of a card further down.
+export const UI_REPLY_LIMITS = { blocks: 16, images: 8, characters: 262144, nodes: 2048, milliseconds: 0 } as const;
 
 // What a host reads for one block: its queries, its link targets and how often a visible block reads again.
 export const UI_HOST_LIMITS = { queries: 8, links: 64, refreshMilliseconds: 10_000 } as const;
@@ -186,12 +188,17 @@ function offeredValues(children: readonly UiNode[]): UiValue[] {
     });
 }
 
+/* The children of one parent as they are compiled: Markdown tables and tasks as components, and loose Section tags in a Sections. */
+function arranged(children: readonly UiSyntaxNode[], budget: UiBudget, parent?: string): readonly UiSyntaxNode[] {
+    return gatherUiSections(lowerUiMarkdown(children, parent, budget), parent, budget);
+}
+
 /* The catalog component nearest to a name nobody knows, when one is near enough to be what was meant. */
 function nearestComponent(name: string): string | undefined {
     const wanted = name.toLowerCase();
     let best: { name: string; distance: number } | undefined;
 
-    for (const candidate of Object.keys(UI_CATALOG)) {
+    for (const candidate of UI_ANNOUNCED) {
         const distance = editDistance(wanted, candidate.toLowerCase());
 
         // A short name is two edits away from many others, so it has to be nearer.
@@ -313,6 +320,10 @@ export function compileUiBlock(source: string, options: UiCompileOptions): UiBlo
         };
 
         try {
+            if (syntax.gathered) {
+                warn(new UiFailure('gathered_component', 'Section belongs inside Sections; read as if it stood in one.'));
+            }
+
             if (alias !== undefined) {
                 warn(new UiFailure('renamed_component', `${original.type} is not a component; read as ${alias}.`));
             }
@@ -369,6 +380,8 @@ export function compileUiBlock(source: string, options: UiCompileOptions): UiBlo
             // What the words between the tags of this component are, when it takes any.
             const words = 'text' in entry ? entry.text : 'content' in entry ? entry.content : undefined;
             let wordsProp: string | undefined;
+
+            Object.assign(node.props, syntax.values);
 
             for (const [written, expression] of Object.entries(syntax.props)) {
                 safeKey(written);
@@ -567,7 +580,7 @@ export function compileUiBlock(source: string, options: UiCompileOptions): UiBlo
         }
 
         const effectiveParent = syntax.type === 'Show' || syntax.type === 'Each' ? parent : syntax.type;
-        node.children = children.map((child) => compile(child, depth + 1, effectiveParent));
+        node.children = arranged(children, budget, effectiveParent).map((child) => compile(child, depth + 1, effectiveParent));
 
         for (const [prop, name] of node.error === undefined ? Object.entries(node.bindings) : []) {
             const offered = offeredValues(node.children).find((value) => !uiStateHolds(block.defaults[name], value));
@@ -579,7 +592,7 @@ export function compileUiBlock(source: string, options: UiCompileOptions): UiBlo
 
         const childText = uiChildrenFallback(syntax.type, fallbackProps, node.children);
 
-        node.fallback = uiNodeFallback(syntax.type, fallbackProps, childText);
+        node.fallback = uiFallback(syntax.type, fallbackProps, node.children);
 
         // A part drawn as its text keeps the words written inside it, also where its kind reads only props.
         if (node.error !== undefined && childText.trim() !== '' && !node.fallback.includes(childText.trim())) {
@@ -616,7 +629,7 @@ export function compileUiBlock(source: string, options: UiCompileOptions): UiBlo
             }
         }
 
-        block.nodes = syntax.nodes.map((node) => compile(node, 0));
+        block.nodes = arranged(syntax.nodes, budget).map((node) => compile(node, 0));
 
         block.fallback = block.nodes
             .map((node) => node.fallback)
@@ -661,7 +674,10 @@ export class UiCompiler {
         let position = 0;
         let characters = 0;
         let nodes = 0;
+        let images = 0;
         let exhausted = false;
+        // The lines of Markdown images that follow each other, which stand together as one block.
+        let pictures: { start: number; end: number } | null = null as { start: number; end: number } | null;
         const language = this.options.fenceLanguage ?? UI_FENCE_LANGUAGE;
         const diagnostics = this.options.limits?.diagnostics ?? UI_LIMITS.diagnostics;
 
@@ -680,9 +696,18 @@ export class UiCompiler {
             diagnostics: [uiDiagnostic(new UiFailure('budget_exceeded', 'This reply exceeded its UI budget; remaining fences stay text.'), start, end)]
         });
 
-        const append = (start: number, codeStart: number, codeEnd: number, end: number, closed: boolean) => {
+        const append = (start: number, codeStart: number, codeEnd: number, end: number, closed: boolean, image = false) => {
             if (exhausted) {
                 return;
+            }
+
+            if (image) {
+                // One too many stays the Markdown it is, and the fences after it still compile.
+                if (images >= UI_REPLY_LIMITS.images || blocks.length >= UI_REPLY_LIMITS.blocks) {
+                    return;
+                }
+
+                images += 1;
             }
 
             if (blocks.length >= UI_REPLY_LIMITS.blocks) {
@@ -711,7 +736,8 @@ export class UiCompiler {
                 return;
             }
 
-            const source = text.slice(codeStart, codeEnd);
+            const written = text.slice(codeStart, codeEnd);
+            const source = image ? uiImageSource(written) : written;
             const cached = this.cache.get(start);
 
             const unchanged =
@@ -751,6 +777,19 @@ export class UiCompiler {
             const line = text.slice(position, end);
             const opening = /^ {0,3}(`{3,}|~{3,})([^\r\n]*)/.exec(line);
 
+            // The last line of a reply still arriving may go on as a sentence, so it is no line of images yet.
+            if (!fence && (newline !== -1 || update.final === true) && isUiImageLine(line)) {
+                pictures = { start: pictures?.start ?? position, end };
+                position = end;
+
+                continue;
+            }
+
+            if (pictures !== null && line.trim() !== '') {
+                append(pictures.start, pictures.start, pictures.end, pictures.end, true, true);
+                pictures = null;
+            }
+
             if (!fence && opening) {
                 fence = {
                     marker: opening[1][0],
@@ -772,6 +811,8 @@ export class UiCompiler {
 
         if (fence?.ui) {
             append(fence.start, fence.codeStart, text.length, text.length, false);
+        } else if (pictures !== null) {
+            append(pictures.start, pictures.start, pictures.end, pictures.end, true, true);
         }
 
         this.cache = next;
@@ -789,6 +830,11 @@ export function uiHasFence(text: string, fenceLanguage: string = UI_FENCE_LANGUA
     const language = fenceLanguage.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
     return new RegExp(`^ {0,3}(?:\`{3,}|~{3,})[ \\t]*${language}[ \\t]*\\r?$`, 'm').test(text);
+}
+
+/* A cheap test for whether `text` holds anything the compiler draws: a UI fence, or a Markdown image of an attachment. */
+export function uiMayDraw(text: string, fenceLanguage: string = UI_FENCE_LANGUAGE): boolean {
+    return uiHasAttachedImage(text) || uiHasFence(text, fenceLanguage);
 }
 
 export function compileUi(text: string, options: UiCompileOptions): UiBlock[] {

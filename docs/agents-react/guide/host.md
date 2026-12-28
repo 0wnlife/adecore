@@ -53,6 +53,7 @@ export function Workspace() {
 | `ModelView`                        | A model shows as a row with its name and caption   | A component that draws the 3D model of a [Model](/intelligent-ui/components/content#model) block from `UiModelViewProps`. |
 | `intelligentUi`                    | Choices stay closed, live values and links stay as first read | `sendChoice`, `query`, `link`, `openLink`, `diff`, `openUrl` and `subscribe` for [Intelligent UI](/intelligent-ui/getting-started#draw-the-blocks) blocks. |
 | `fileLinks`                        | Paths in a reply stay text                         | `target(text, cwd, scopeId)` finds a `FileRef`; `open(cwd, ref, scopeId)` opens it.                   |
+| `useCommitLink(hash, cwd, scopeId)` | A commit hash in a reply stays code              | The `CommitLink` (`{ subject, open() }`) of the commit a hash in inline code names, or `null` while you do not know or have it. |
 | `code`                             | Light, `github-light` and `github-dark`            | `useMode()` for light or dark, `useThemes()` for the Shiki themes, `custom` for your own themes. Optional `syntaxWorker()`, `highlighter()` and `editor()`, see [Diff syntax worker](#diff-syntax-worker). |
 | `useStreaming()`                   | `words`                                            | How a reply appears while it streams: `words`, `blocks` or `whole`.                                    |
 | `useSendDelivery()` | `queue` | What Send does while a turn runs: `queue` waits for the turn to end, `steer` hands the message to the running turn. Option or Alt picks the other one. |
@@ -110,7 +111,7 @@ Some fields take a type of their own:
 - `dictation` holds a `Textarea` that takes the props of a `textarea` plus a `buttonClassName`, and a composer control with `ComposerDictationProps`: the editor, the row it sits in and whether it is disabled.
 - `useChatPlace` returns a `ChatPlace`, `{ title, go() }`.
 - `tasks` returns a `SubagentTask` per row: its status, when it started and settled, and `paused` while it waits out a limit.
-- `useTaskRow` gets a `HostTaskRow`: the scope, the chat whose thread holds the row, the row's item, its `SubagentTask`, its `TaskRowState` (the task's state, or `waiting` while the agent waits on a person), whether it is `open` and `onPress`, which opens the agent's conversation. To keep the row's own line and add to it, draw `TaskRowHead` from `@adecore/agents-react/chat/ui`, whose `line` takes the place of the words under the task.
+- `useTaskRow` gets a `HostTaskRow`: the scope, the chat whose thread holds the row, the row's item, its `SubagentTask`, its `TaskRowState` (the task's state, or `waiting` while the agent waits on a person), whether it is `open` and `onPress`, which opens the agent's conversation. To keep the row's own line and add to it, draw `TaskRowHead` from `@adecore/agents-react/chat/ui`, whose `line` takes the place of the model after the task's name.
 - `useThreadCards` returns `ThreadCard`s, and `useReplyAuthor` a `ReplyAuthor`.
 - `accents` lists choices as `{ id, color }`.
 - `ComposerHeaderSlot` gets `ComposerHeaderSlotProps`, `SubagentSlot` gets `SubagentSlotProps`, and `BackgroundCommandSlot` gets `BackgroundCommandSlotProps` (`{ chatId, task }`).
