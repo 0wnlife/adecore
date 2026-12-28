@@ -1303,6 +1303,7 @@ describe('the closing answer of a settled turn', () => {
 
         expect(visible([ask, question])).toEqual(visible([question]));
         expect(questionCallsOf([malformed, ask, question])).toEqual(new Set(['ask']));
+        expect(questionCallsOf([tool('single', 'AskUserQuestion', { question: 'Ship it?', options: ['Yes'] }), question])).toEqual(new Set(['single']));
         expect(deriveTimelineRows(loose, options).map((row) => row.id)).toEqual(['malformed', 'q1']);
         // A question that never reached the person leaves its call as the only trace.
         expect(visible([ask, reply('a1', 'No answer.')])).toContain('fold-t1');

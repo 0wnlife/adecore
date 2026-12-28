@@ -6,6 +6,21 @@ function askedKey(turnId: string | null, questions: readonly unknown[]): string 
     return JSON.stringify([turnId, ...questions.map((asked) => (isRecord(asked) && typeof asked.question === 'string' ? asked.question : ''))]);
 }
 
+/* What a call asks: a list of questions (Claude Code), or the one question of a chat over a plain API. */
+function questionsOf(item: ChatThreadItem): readonly unknown[] {
+    if (item.kind !== 'tool' || item.name !== 'AskUserQuestion' || !isRecord(item.input)) {
+        return [];
+    }
+
+    const { question, questions } = item.input;
+
+    if (Array.isArray(questions)) {
+        return questions.filter(isRecord);
+    }
+
+    return typeof question === 'string' ? [item.input] : [];
+}
+
 /*
  * The calls that put a question to the person, by item id, where that question stands in the thread itself. The
  * question says everything the call does, so the thread draws no line for it and counts no step. A call that failed
@@ -16,9 +31,9 @@ export function questionCallsOf(items: readonly ChatThreadItem[]): ReadonlySet<s
 
     return new Set(
         items.flatMap((item) => {
-            const questions = item.kind === 'tool' && item.name === 'AskUserQuestion' && isRecord(item.input) ? item.input.questions : undefined;
+            const questions = questionsOf(item);
 
-            return Array.isArray(questions) && asked.has(askedKey(item.turnId, questions.filter(isRecord))) ? [item.id] : [];
+            return questions.length > 0 && asked.has(askedKey(item.turnId, questions)) ? [item.id] : [];
         })
     );
 }
