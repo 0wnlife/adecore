@@ -402,7 +402,6 @@ export const sidebar: DefaultTheme.SidebarMulti = {
         ]),
         group('Usage', [
             ['UsagePage', '/agents-react/usage/usage-page'],
-            ['Charts and tiles', '/agents-react/usage/charts'],
             ['Plan limits', '/agents-react/usage/limits']
         ]),
         group('Reference', [['Exports', '/agents-react/reference']])
