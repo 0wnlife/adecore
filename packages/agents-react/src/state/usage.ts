@@ -17,7 +17,10 @@ import { chatStorageKey, chatStorageLegacyKeys, createChatStore, onChatStorageCo
 export type UsageCurrency = 'USD' | 'EUR';
 
 export type UsagePeriod = 'today' | '7d' | '30d' | '90d';
-export type UsageMetric = 'cost' | 'tokens';
+export type UsageMetric = 'cost' | 'tokens' | 'sessions' | 'output' | 'savings';
+
+/* In the order the page lists them. */
+export const USAGE_METRICS: readonly UsageMetric[] = ['cost', 'tokens', 'sessions', 'output', 'savings'];
 
 /* Only the id and the length. A store has no words, so the page names a period in its own language. */
 export const USAGE_PERIODS: readonly { id: UsagePeriod; days: number }[] = [
@@ -55,7 +58,7 @@ function parsePreferences(raw: string | null): Preferences {
 
         return {
             period: USAGE_PERIODS.some((period) => period.id === stored.period) ? stored.period! : DEFAULTS.period,
-            metric: stored.metric === 'tokens' || stored.metric === 'cost' ? stored.metric : DEFAULTS.metric,
+            metric: USAGE_METRICS.find((metric) => metric === stored.metric) ?? DEFAULTS.metric,
             currency: stored.currency === 'EUR' ? 'EUR' : DEFAULTS.currency,
             rate: UsageRateSchema.safeParse(stored.rate).data ?? DEFAULTS.rate
         };
@@ -98,6 +101,24 @@ export function summaryPayload(period: UsagePeriod, account: string | null, now 
     return account === null ? windowFor(period, now) : { ...windowFor(period, now), accounts: [account] };
 }
 
+/*
+ * The same question about the days right before, for a page to compare with. Null for today, where it
+ * would hold a day that is still going against a whole one.
+ */
+export function previousPayload(payload: UsageSummaryPayload): UsageSummaryPayload | null {
+    if (payload.resolution === 'hour') {
+        return null;
+    }
+
+    const from = new Date(`${payload.from}T00:00:00`);
+    const to = new Date(`${payload.to}T00:00:00`);
+    // Rounded, since a period with a change of the clock is an hour longer or shorter.
+    const days = Math.round((to.getTime() - from.getTime()) / 86_400_000) + 1;
+    const dayBefore = (date: Date, count: number): string => dayOf(new Date(date.getFullYear(), date.getMonth(), date.getDate() - count));
+
+    return { ...payload, from: dayBefore(from, days), to: dayBefore(from, 1) };
+}
+
 /* What was asked, so an answer to the question before this one is never drawn over a newer one. */
 export function askedKey(payload: UsageSummaryPayload): string {
     return `${payload.from}\0${payload.to}\0${payload.resolution}\0${payload.timeZone}\0${payload.accounts?.join(',') ?? ''}`;
@@ -129,14 +150,16 @@ function knownKind<Row extends { kind: string }>(row: Row): row is Row & { kind:
     return isUsageProvider(row.kind);
 }
 
-function knownSummary(summary: Tolerant<UsageSummaryResult>): UsageSummaryResult {
-    const { accounts, ...rest } = summary;
+export function knownSummary(summary: Tolerant<UsageSummaryResult>): UsageSummaryResult {
+    const { accounts, providers, ...rest } = summary;
 
     return {
         ...rest,
         buckets: summary.buckets.filter(knownProvider),
         models: summary.models.filter(knownProvider),
+        projects: summary.projects.map(({ models, ...project }) => ({ ...project, ...(models === undefined ? {} : { models: models.filter(knownProvider) }) })),
         roots: summary.roots.filter(knownProvider),
+        ...(providers === undefined ? {} : { providers: providers.filter(knownProvider) }),
         ...(accounts === undefined ? {} : { accounts: accounts.filter(knownKind) })
     };
 }

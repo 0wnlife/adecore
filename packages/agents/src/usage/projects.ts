@@ -27,22 +27,39 @@ async function mainCheckoutOf(gitPath: string): Promise<string | null> {
     return gitDir !== undefined && at > 0 ? resolve(dirname(gitPath), gitDir.slice(0, at)) : null;
 }
 
+/* A folder that cannot be read for another reason, such as its permissions, is still there. */
+async function isGone(folder: string): Promise<boolean> {
+    try {
+        await stat(folder);
+
+        return false;
+    } catch (error) {
+        const { code } = error as NodeJS.ErrnoException;
+
+        return code === 'ENOENT' || code === 'ENOTDIR';
+    }
+}
+
 /*
- * Which folder a directory's work belongs to: the repository it sits in, or the directory itself
- * when it is in none.
+ * Which folder a directory's work belongs to: the repository it sits in, else the nearest project
+ * the app knows, which may give every chat a folder of its own, else the directory itself. Temporary folders would leave a row each long after they were removed, so work
+ * in a folder that is gone belongs to none, under the empty folder.
  */
 export class ProjectResolver {
     private readonly known: Map<string, KnownProject>;
+    private readonly gone: (folder: string) => Promise<boolean>;
 
-    constructor(known: readonly KnownProject[]) {
+    constructor(known: readonly KnownProject[], gone: (folder: string) => Promise<boolean> = isGone) {
+        this.gone = gone;
         this.known = new Map(known.flatMap((project) => (project.folder === '' ? [] : [[project.folder, project] as const])));
     }
 
     async resolve(cwd: string): Promise<ResolvedProject> {
-        const folder = cwd === '' ? '' : await this.rootOf(cwd);
+        const root = cwd === '' ? '' : await this.rootOf(cwd);
+        const folder = root === '' || (await this.gone(root)) ? '' : root;
         const project = this.known.get(folder);
 
-        return { folder, name: project?.name ?? (folder === '' ? 'Elsewhere' : basename(folder)), projectId: project?.projectId ?? null };
+        return { folder, name: project?.name ?? (folder === '' ? 'Other' : basename(folder)), projectId: project?.projectId ?? null };
     }
 
     private async rootOf(cwd: string): Promise<string> {
@@ -56,6 +73,16 @@ export class ProjectResolver {
             }
         }
 
-        return cwd;
+        return this.knownAbove(cwd) ?? cwd;
+    }
+
+    private knownAbove(cwd: string): string | null {
+        for (let at = cwd; at !== dirname(at); at = dirname(at)) {
+            if (this.known.has(at)) {
+                return at;
+            }
+        }
+
+        return null;
     }
 }

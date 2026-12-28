@@ -8,7 +8,7 @@ import { UsageLimits, UsageLimitsCard } from '@adecore/agents-react/usage';
 
 <Demo src="agents/usage-limits" />
 
-`UsageLimits()` is the usage page's section: a card per account with a bar and reset time per window, or why an account has no numbers, with sign-in when the host has `openLogin`. It reads the scope in context.
+`UsageLimits()` is a section with a card per account: a bar and reset time per window, or why an account has no numbers, with sign-in when the host has `openLogin`. It reads the scope in context. The Limits tab of the [usage page](/agents-react/usage/usage-page) shows the same cards.
 
 `UsageLimitsCard({ side, open, children })` shows the same numbers in a hover card over your own trigger. It asks the host only once opened, and says so when that read failed. `side` is `'top'` by default; `'left'` opens it beside a trigger at the window's right edge. `open` holds the card open while it is `true`, beside the hover, such as while a key of your own is down.
 

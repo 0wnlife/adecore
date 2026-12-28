@@ -402,7 +402,7 @@ export default function ShowcaseDemo() {
                 </Workspace>
             </div>
             <UsageDialog open={usage} onOpenChange={setUsage}>
-                <UsagePage />
+                <UsagePage projects />
             </UsageDialog>
         </AgentDemo>
     );

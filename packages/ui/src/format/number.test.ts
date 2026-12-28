@@ -69,12 +69,15 @@ describe('a token count', () => {
         expect(formatTokens(412_000)).toBe('412K');
         expect(formatTokens(1_240_000)).toBe('1.2M');
         expect(formatTokens(11_900_000)).toBe('12M');
+        expect(formatTokens(4_711_640_000)).toBe('4.71B');
     });
 
     test('moves up a unit where it would round to a thousand', () => {
         inRegion('en-US');
         expect(formatTokens(999_499)).toBe('999K');
         expect(formatTokens(999_500)).toBe('1M');
+        expect(formatTokens(999_499_999)).toBe('999M');
+        expect(formatTokens(999_500_000)).toBe('1B');
     });
 
     test('writes its decimal the way the region does', () => {
