@@ -5,9 +5,11 @@ import i18next from 'i18next';
 import type { ChatThreadItem } from '../../chat-sink';
 import type { CommandLook, ToolLook } from '../../host/host';
 import { AGENTS_LOCALES } from '../../locales';
+import { questionCallsOf } from './question-calls';
 import {
     agentTurnLabel,
     createTimelineDeriver,
+    cardRunsOf,
     deriveTimelineRows,
     findSubagentBranch,
     isBlock,
@@ -1175,6 +1177,28 @@ describe('a run of calls the host draws as a card', () => {
         expect(deriveTimelineRows([{ ...approval, decision: 'deny' } as ChatThreadItem, inner], carded).map((row) => row.kind)).toEqual(['approval']);
     });
 
+    test('is the same run for a host that asks for the steps of every card, folded or not', () => {
+        const inner = { ...reply, id: 'inner', parentToolUseId: 'toolu_agent' } as ChatThreadItem;
+        const list = { ...tool('list', 'TodoWrite', { todos: [{ content: 'Mail', status: 'pending' }] }), turnId: null };
+        const items = [
+            at('1', 'mcp__orbit__state'),
+            inner,
+            thought('h1'),
+            at('2', 'mcp__orbit__act'),
+            list,
+            at('3', 'mcp__orbit__act'),
+            { ...list, id: 'update' },
+            at('4', 'mcp__orbit__act')
+        ];
+        const runs = [
+            ['1', 'h1', '2'],
+            ['3', '4']
+        ];
+
+        expect(cardRunsOf(items, looks).map((run) => run.map((step) => step.id))).toEqual(runs);
+        expect(cardRunsOf([...items.map((item) => ({ ...item, turnId: 't1' })), reply], looks).map((run) => run.map((step) => step.id))).toEqual(runs);
+    });
+
     test('keeps the thoughts between its calls when tool lines are left out', () => {
         const items = [at('1', 'mcp__orbit__state'), thought('h1'), at('2', 'mcp__orbit__act')];
         expect(deriveTimelineRows(items, { ...carded, hideTools: true }).map((row) => row.id)).toEqual(['h1']);
@@ -1273,9 +1297,13 @@ describe('the closing answer of a settled turn', () => {
             answers: { '0': 'Yes' },
             state: 'answered'
         };
-        const ask = tool('ask', 'AskUserQuestion', {});
+        const ask = tool('ask', 'AskUserQuestion', { questions: [{ question: 'Ship it?' }] });
+        const malformed = tool('malformed', 'AskUserQuestion', {});
+        const loose = [malformed, ask, question].map((item) => ({ ...item, turnId: null }));
 
         expect(visible([ask, question])).toEqual(visible([question]));
+        expect(questionCallsOf([malformed, ask, question])).toEqual(new Set(['ask']));
+        expect(deriveTimelineRows(loose, options).map((row) => row.id)).toEqual(['malformed', 'q1']);
         // A question that never reached the person leaves its call as the only trace.
         expect(visible([ask, reply('a1', 'No answer.')])).toContain('fold-t1');
     });

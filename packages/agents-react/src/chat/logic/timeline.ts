@@ -3,7 +3,7 @@ import { abortedByMachine, HOST_TASK_ORIGIN, taskIdOfRow } from '@adecore/agent-
 import { formatElapsedShort, formatLocale } from '@adecore/ui/format';
 import i18next from 'i18next';
 import type { ChatThreadItem, ChatThreadTurn } from '../../chat-sink';
-import type { CommandLook, ToolLook, ToolRunCard } from '../../host/host';
+import type { CommandLook, ToolLook, ToolRunCard, ToolRunStep } from '../../host/host';
 import type { Look, SubagentBranch, TimelineRow, TurnCounts } from '../../host/timeline-row';
 import { waitsOnTheHost } from '../../state/chats';
 import { lookKey, lookRunOf, sentMessageOf } from './command-looks';
@@ -14,7 +14,7 @@ import { sameItems } from './same-items';
 import { switchesSelection } from './selection-switch';
 import { todoListOf, todosOf } from './todos';
 import { toolEntry, toolSentenceKey } from './tool-catalog';
-import { runCardOf } from './tool-looks';
+import { cardStepsOf, runCardOf } from './tool-looks';
 import { hasFileChanges, isFileChange, readImagePath, runsInBackground, toolFailed } from './tools';
 
 interface TimelineOptions {
@@ -811,7 +811,7 @@ interface TurnChunk {
 }
 
 /* Items grouped by turn, in order of first appearance; runs of turnless items keep their place. */
-function chunksByTurn(items: ChatThreadItem[]): TurnChunk[] {
+function chunksByTurn(items: readonly ChatThreadItem[]): TurnChunk[] {
     const chunks: TurnChunk[] = [];
     const byTurn = new Map<string, ChatThreadItem[]>();
 
@@ -884,6 +884,26 @@ function conversationOf(chunkItems: readonly ChatThreadItem[]): ChatThreadItem[]
     const asked = questionCallsOf(chunkItems);
 
     return chunkItems.filter((item) => item.kind !== 'turn' && !asked.has(item.id));
+}
+
+const NOTHING_OPEN: ReadonlySet<string> = new Set();
+
+/* The runs of a thread that a card draws, folded turns included, each as the steps its card gets. */
+export function cardRunsOf(items: readonly ChatThreadItem[], toolLooks: readonly ToolLook[] | undefined): ToolRunStep[][] {
+    const options: TimelineOptions = {
+        expandedGroups: NOTHING_OPEN,
+        expandedTurns: NOTHING_OPEN,
+        expandedSubagents: NOTHING_OPEN,
+        activeTurnId: null,
+        toolLooks
+    };
+
+    return chunksByTurn(items).flatMap((chunk) => {
+        const conversation = conversationOf(chunk.items);
+        const rows = rowsForItems(conversation, todosRowOf(conversation, false, options), options, new Map());
+
+        return rows.flatMap((row) => (row.kind === 'work-card' ? [cardStepsOf(row.items, toolLooks)] : []));
+    });
 }
 
 function deriveActiveChunk(
@@ -1171,8 +1191,9 @@ export function createTimelineDeriver(): (items: ChatThreadItem[], options: Time
 
         for (const chunk of chunksByTurn(items)) {
             if (chunk.turnId === null) {
-                const todos = todosRowOf(chunk.items, options.running === true, options);
-                const shown = shownRows(rowsForItems(chunk.items, todos, options, children), options);
+                const conversation = conversationOf(chunk.items);
+                const todos = todosRowOf(conversation, options.running === true, options);
+                const shown = shownRows(rowsForItems(conversation, todos, options, children), options);
                 const kept = keepChunkRows(openingWords(shown), uncachedById);
 
                 for (const row of kept) {
