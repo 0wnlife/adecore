@@ -1126,7 +1126,7 @@ describe('a run of calls the host draws as a card', () => {
         expect(deriveTimelineRows(items, { ...carded, hideTools: true }).map((row) => row.id)).toEqual(['h1']);
     });
 
-    test('stays in sight once its turn folds, unless tool lines are left out', () => {
+    test('folds away with its turn, which counts its calls', () => {
         const turn: ChatThreadItem[] = [
             { id: 't1', kind: 'turn', createdAt: 1000, turnId: 't1', state: 'done', endedAt: 13_000, costUsd: 0 },
             tool('0', 'Bash', { command: 'ls' }),
@@ -1136,9 +1136,14 @@ describe('a run of calls the host draws as a card', () => {
 
         const rows = deriveTimelineRows(turn, carded);
 
-        expect(rows.map((row) => row.kind)).toEqual(['turn-fold', 'work-card', 'assistant']);
-        expect(rows[0]).toMatchObject({ work: ['Ran 1 command'] });
-        expect(deriveTimelineRows(turn, { ...carded, hideTools: true }).map((row) => row.kind)).toEqual(['turn-fold', 'assistant']);
+        expect(rows.map((row) => row.kind)).toEqual(['turn-fold', 'assistant']);
+        expect(rows[0]).toMatchObject({ work: ['Ran 1 command', '1 other tool call'], expandable: true });
+        expect(deriveTimelineRows(turn, { ...carded, expandedTurns: new Set(['t1']) }).map((row) => row.kind)).toEqual([
+            'turn-fold',
+            'work-group',
+            'work-card',
+            'assistant'
+        ]);
     });
 });
 

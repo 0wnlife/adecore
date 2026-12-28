@@ -879,7 +879,6 @@ function deriveSettledTurn(
         row.kind === 'compaction' ||
         row.kind === 'todos' ||
         row.kind === 'subagent' ||
-        (row.kind === 'work-card' && options.hideTools !== true) ||
         (row.kind === 'workflow' && row.tool.state === 'running');
 
     const hidden = work.filter((row) => !visible(row));
@@ -891,12 +890,7 @@ function deriveSettledTurn(
     if (hidden.length > 0) {
         const tools = rest.filter(
             (item): item is ChatToolItem =>
-                item.kind === 'tool' &&
-                parentOf(item) === null &&
-                handbackReportOf(item) === null &&
-                !isImageGeneration(item) &&
-                todosOf(item) === null &&
-                (options.hideTools === true || runCardOf(item, options.toolLooks) === null)
+                item.kind === 'tool' && parentOf(item) === null && handbackReportOf(item) === null && !isImageGeneration(item) && todosOf(item) === null
         );
 
         rows.push({
