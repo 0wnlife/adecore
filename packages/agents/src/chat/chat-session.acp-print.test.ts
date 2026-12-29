@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { ChatOutputSchema, ChatTurnItem, RuntimeMode } from '@adecore/agent-contracts';
+import { antigravityPrint } from '../backends/antigravity-print.ts';
 import { QWEN_PRINT } from '../backends/qwen-print.ts';
 import type { ChatProcess, ChatSpawnOptions } from '../chat-process.ts';
 import { createAcpProvider, type AcpProviderSpec } from '../providers/acp-provider.ts';
@@ -21,6 +22,8 @@ interface Run {
     besides: number;
     signals: string[];
     say(message: unknown): void;
+    // Writes to stderr while the run goes on.
+    warn(text: string): void;
     exit(code: number | null, stderr?: string): void;
 }
 
@@ -64,6 +67,7 @@ function qwenChat(
             besides: agents,
             signals: [],
             say: (message) => out.enqueue(encoder.encode(`${typeof message === 'string' ? message : JSON.stringify(message)}\n`)),
+            warn: (text) => err.enqueue(encoder.encode(text)),
             exit
         };
 
@@ -170,8 +174,9 @@ test('a turn with a schema runs in the print mode once the agent said it takes n
 
     // The host has yet to hear from the agent, so the first turn starts it and moves on once it says it takes none.
     expect(chat.provider.structuredOutputKnown?.()).toBe(false);
+    expect(chat.provider.capabilities.structuredOutput).toBeUndefined();
     expect((await chat.ask('count them', COUNT)).structuredOutput).toEqual({ state: 'valid', value: { count: 7 } });
-    expect(chat.provider.capabilities.structuredOutput).toBe('session');
+    expect(chat.provider.capabilities).toMatchObject({ structuredOutput: 'session' });
     expect(chat.agent.started).toHaveLength(1);
     expect(chat.session.info.agentSessionId).toBe(SESSION);
 
@@ -322,4 +327,31 @@ test('the run of a chat that goes away is ended with it', async () => {
     const run = await started;
     await chat.session.dispose();
     expect(run.signals).toContain('SIGTERM');
+});
+
+test('a run that waits for a sign-in is ended, and the turn says to sign in without the link', async () => {
+    const chat = qwenChat({
+        spec: {
+            name: 'Antigravity',
+            print: antigravityPrint(() => '1.6.5'),
+            loginHint: 'Run `agy acp --login` in a terminal.',
+            home: { env: 'AGENT_HOME', fallback: '.agent', loginEnv: [], loginCommand: 'agent login' }
+        },
+        // It never leaves by itself; only a signal ends it.
+        answer: (run) =>
+            run.warn(
+                'Authentication required. Please visit the URL to log in:\n  https://accounts.google.com/o/oauth2/auth?state=placeholder\n\nWaiting for authentication (timeout 60s)...\n'
+            )
+    });
+
+    const turn = await chat.ask('count', COUNT);
+    expect(turn.state).toBe('error');
+    expect(turn).not.toHaveProperty('structuredOutput');
+    expect(chat.runs[0]!.signals[0]).toBe('SIGTERM');
+
+    const note = chat.session.thread.list().find((item) => item.kind === 'note');
+    expect(note).toMatchObject({ level: 'error', signIn: { account: 'qwen' } });
+    expect(chat.notes()[0]!.split('\n').at(-1)).toBe('Antigravity is not signed in. Run `agy acp --login` in a terminal.');
+    expect(JSON.stringify(chat.session.thread.list())).not.toContain('accounts.google');
+    await chat.session.dispose();
 });

@@ -10,6 +10,9 @@ import { INTERNAL_ERROR, INVALID_PARAMS, promptText, type AcpPrintEnd, type AcpP
 // The tool Qwen gives its model for the answer, whose call is the answer itself and no work a person has to see.
 const ANSWER_TOOL = 'structured_output';
 
+// How a run ends that found nobody signed in. Qwen never waits for a sign-in outside its own terminal.
+const SIGNED_OUT = /^(?:No auth type is selected\.|Qwen OAuth credentials expired\.)/;
+
 // What Qwen puts after the id of a model it lists over ACP, which its command line takes apart from it.
 const MODEL_ROUTE = /^(?:\$runtime\|[^|]*\|)?(.+?)(?:\((openai|openai-responses|qwen-oauth|qwen-subscription|gemini|vertex-ai|anthropic)\))?$/;
 
@@ -135,6 +138,7 @@ export const QWEN_PRINT: AcpPrintMode = {
         const approval = approvalMode(request.runtimeMode);
         const hidden = new Set<string>();
         let result: Record<string, unknown> | null = null;
+        let messages = 0;
 
         return {
             args: [
@@ -158,6 +162,8 @@ export const QWEN_PRINT: AcpPrintMode = {
                     return [];
                 }
 
+                messages += 1;
+
                 // Only the last one is the run's; a subagent that failed has one of its own.
                 if (message.type === 'result') {
                     result = message;
@@ -165,7 +171,16 @@ export const QWEN_PRINT: AcpPrintMode = {
 
                 return updatesOf(message, hidden);
             },
-            end: ({ exitCode, stderr }) => (result === null ? failedStart(exitCode, stderr) : endOf(result))
+            end: ({ exitCode, stderr }) => {
+                if (result === null) {
+                    return failedStart(exitCode, stderr);
+                }
+
+                const reason = isRecord(result.error) ? result.error.message : undefined;
+
+                // Qwen signs in before it starts a session, so only a result with nothing before it can be about that.
+                return messages === 1 && typeof reason === 'string' && SIGNED_OUT.test(reason) ? { signedOut: true } : endOf(result);
+            }
         };
     }
 };

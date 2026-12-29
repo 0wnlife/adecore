@@ -243,13 +243,15 @@ An `AcpPrintMode` has one function. `run(request)` gets an `AcpPrintRequest` in 
 - `args`, `stdin` and `env` start the run. Put the prompt on stdin, since other users of the machine can read a command line.
 - `notes` are warnings for the thread, such as rights the run goes without.
 - `line(line)` reads one line of output and returns the ACP session updates it stands for.
-- `end(exit)` gets an `AcpPrintExit` and returns an `AcpPrintEnd`: the `response` or the `error`, and the `sessionId` the run was in.
+- `waits(line)` reads one line of stderr, where a mode has it. `true` ends the run now, for one that waits for something nobody can give it.
+- `end(exit)` gets an `AcpPrintExit` and returns an `AcpPrintEnd`: the `response` or the `error`, and the `sessionId` the run was in, or `signedOut`.
 
 What to know of a run:
 
 - **Session.** It goes on in the chat's session, and the next turn without a schema goes on after it over ACP. Two processes never run in one session. The ACP process ends before a run starts, so a message with a schema waits for work in the background, as with every provider that says `session`. A message sent during a run waits for the next turn.
 - **Rights.** Nobody can be asked during a run, so a call that would ask is denied. Antigravity edits inside the folders of the chat in `auto-accept-edits` and `auto` from agy 1.6.5 on, and runs as `supervised` on an older one. Qwen Code runs as `supervised` in both. A note says what a run went without.
 - **MCP servers.** A run gets none of the launch's `mcpServers`, since these print modes take them only from a file or the command line, where others could read their tokens. A warning in the thread names the servers. Do not give such an agent a step that needs one.
+- **Sign-in.** Nobody can sign in during a run, so one that asks for it is ended. The turn fails with "Antigravity is not signed in" and the `loginHint` of the spec, and is marked as one to sign in for, as a refused login of Claude Code is. The link the agent prints is shown nowhere.
 - **Schema.** Both agents take it on their command line, so other users of the machine can read it there.
 - **Stop.** The run gets a SIGTERM, then a SIGKILL, and the turn ends as `aborted`.
 

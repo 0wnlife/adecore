@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import type { ChatOutputSchema, RuntimeMode } from '@adecore/agent-contracts';
 import { isRecord } from '@adecore/utils/record';
-import { ChatChild, readStreamLines, type ChatProcess, type ChatSpawnOptions, type SpawnChatProcess } from '../chat-process.ts';
+import { ChatChild, readStreamLines, spawnChatProcess, type ChatProcess, type ChatSpawnOptions, type SpawnChatProcess } from '../chat-process.ts';
 import { errorText } from '../error-text.ts';
 import { createAcpBackend, type AcpAgentSpec } from './acp-backend.ts';
+import { ACP_AUTH_REQUIRED } from './acp-protocol.ts';
 import type { ApprovalDecision, BackendChange, BackendEvent, BackendHost, BackendInterrupt, BackendLaunch, ChatBackend, TurnInput } from './backend.ts';
 import type { JsonRpcFrame } from './json-rpc-transport.ts';
 
@@ -30,11 +31,14 @@ export interface AcpPrintRequest {
     runtimeMode: RuntimeMode;
 }
 
-/* How a run ended: the response to the prompt, or the JSON-RPC error of one that failed. */
+/*
+ * How a run ended: the response to the prompt, the JSON-RPC error of one that failed, or that nobody is signed in to the
+ * agent. The last carries no words of the agent, since those may hold a link to sign in with.
+ */
 export type AcpPrintEnd = {
     // The session the run was in, which the chat goes on in.
     sessionId?: string;
-} & ({ response: { stopReason: string; output?: unknown; usage?: unknown } } | { error: { code: number; message: string } });
+} & ({ response: { stopReason: string; output?: unknown; usage?: unknown } } | { error: { code: number; message: string } } | { signedOut: true });
 
 export interface AcpPrintExit {
     // Null when the run ended on a signal.
@@ -53,6 +57,8 @@ export interface AcpPrintRun {
     notes?: readonly string[];
     // A line of its output; what it returns are ACP session updates, shown as they come.
     line(line: string): readonly Record<string, unknown>[];
+    // A line of its stderr; true ends the run now, for one that waits for something nobody can give it.
+    waits?(line: string): boolean;
     end(exit: AcpPrintExit): AcpPrintEnd;
 }
 
@@ -82,6 +88,7 @@ interface PrintingAgentOptions {
     sessionId(): string | null;
     onSession(sessionId: string): void;
     onNote(text: string): void;
+    onSignedOut(): void;
     // The process of the run, null once it ended.
     onRun(pid: number | null): void;
     spawn?: SpawnChatProcess;
@@ -101,6 +108,22 @@ async function withinDrain(reading: Promise<void>): Promise<void> {
 interface OpenRun {
     child: ChatChild;
     cancelled: boolean;
+}
+
+/* A process whose stderr `onLine` reads as it comes, beside the tail that is kept for its end. */
+function withStderrLines(spawn: SpawnChatProcess, onLine: (line: string) => void): SpawnChatProcess {
+    return (launch) => {
+        const started = spawn(launch);
+
+        if (started.stderr === undefined) {
+            return started;
+        }
+
+        const [tail, lines] = started.stderr.tee();
+        void readStreamLines(lines, onLine, () => undefined).catch(() => undefined);
+
+        return { pid: started.pid, stdin: started.stdin, stdout: started.stdout, stderr: tail, kill: (signal) => started.kill(signal) };
+    };
 }
 
 /* A process that speaks ACP and has none behind it until a prompt comes, which runs the agent's print mode once. */
@@ -150,7 +173,12 @@ function printingAgent(options: PrintingAgentOptions): SpawnChatProcess {
                     options.onSession(end.sessionId);
                 }
 
-                say({ id: id as number, ...('error' in end ? { error: end.error } : { result: end.response }) });
+                if ('signedOut' in end) {
+                    options.onSignedOut();
+                    say({ id: id as number, error: { code: ACP_AUTH_REQUIRED, message: `${options.name} is not signed in` } });
+                } else {
+                    say({ id: id as number, ...('error' in end ? { error: end.error } : { result: end.response }) });
+                }
             };
 
             const fail = (error: unknown): void => answer({ error: { code: INTERNAL_ERROR, message: errorText(error) } });
@@ -173,11 +201,17 @@ function printingAgent(options: PrintingAgentOptions): SpawnChatProcess {
                     responseFormat: params.responseFormat as AcpPrintRequest['responseFormat']
                 });
 
+                const waits = (line: string): void => {
+                    if (made.waits?.(line) === true) {
+                        void opened.child.end();
+                    }
+                };
+
                 const child = new ChatChild({
                     command: [launch.command[0]!, ...made.args],
                     cwd: launch.cwd,
                     env: { ...launch.env, ...made.env },
-                    ...(options.spawn ? { spawn: options.spawn } : {}),
+                    spawn: withStderrLines(options.spawn ?? spawnChatProcess, waits),
                     onExit: (exitCode, stderr) => {
                         void withinDrain(reading).then(() => {
                             let end: AcpPrintEnd;
@@ -339,6 +373,7 @@ class AcpPrintBackend implements ChatBackend {
     private disposed = false;
     private leaving: Promise<void> | null = null;
     private lastSession: Extract<BackendEvent, { type: 'session' }> | null = null;
+    private signedOut = false;
     // Set where the turn came to a process started for another kind of turn, which the next message must not get.
     private moved = false;
     readonly steerTurn?: (input: TurnInput) => Promise<boolean>;
@@ -417,6 +452,9 @@ class AcpPrintBackend implements ChatBackend {
                     sessionId: () => this.sessionId,
                     onSession: (sessionId) => this.namedSession(sessionId),
                     onNote: (text) => this.host.onEvent({ type: 'note', level: 'warning', text }),
+                    onSignedOut: () => {
+                        this.signedOut = true;
+                    },
                     onRun: (pid) => {
                         this.runPid = pid;
                     },
@@ -441,7 +479,13 @@ class AcpPrintBackend implements ChatBackend {
             this.lastSession = { ...event, agentSessionId: this.sessionId };
             this.host.onEvent(this.lastSession);
         } else if (event.type === 'turn.done') {
-            this.host.onEvent(this.moved ? { ...event, replaceProcess: true } : event);
+            const signIn = this.signedOut && event.state === 'error';
+            this.signedOut = false;
+            this.host.onEvent({
+                ...event,
+                ...(this.moved || signIn ? { replaceProcess: true } : {}),
+                ...(signIn ? { signIn, error: `${this.spec.name} is not signed in.${this.spec.loginHint ? ` ${this.spec.loginHint}` : ''}` } : {})
+            });
         } else {
             this.host.onEvent(event);
         }

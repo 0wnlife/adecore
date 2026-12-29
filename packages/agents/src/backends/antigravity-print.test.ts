@@ -137,3 +137,45 @@ test('a run that failed says why, and a schema agy turned down is told apart', (
     expect(play([], { exitCode: 1, stderr: refusal }).end).toEqual({ error: { code: -32602, message: refusal } });
     expect(play([], { exitCode: 1, stderr: null }).end).toEqual({ error: { code: -32603, message: 'agy ended with code 1 and no answer' } });
 });
+
+/* What agy 1.6.5 wrote with nobody signed in: with a terminal, where it waits, and without one. The link is made up. */
+const WAITING = [
+    'Authentication required. Please visit the URL to log in:',
+    '  https://accounts.google.com/o/oauth2/auth?client_id=placeholder&state=placeholder',
+    '',
+    'Waiting for authentication (timeout 60s)...',
+    'Or, paste the authorization code here and press Enter:'
+];
+const REFUSED = "Error: authentication required. Run 'antigravity' to log in, then retry.\nerror: authentication failed or timed out";
+const SIGNED_OUT = {
+    event: 'result',
+    result: { conversation_id: '', status: 'ERROR', response: '', error: 'authentication failed or timed out', num_turns: 0, finished_reason: 'error' }
+};
+
+test('a run nobody is signed in for ends as signed out, whether it waits or leaves', () => {
+    expect(play([SIGNED_OUT], { exitCode: 1, stderr: REFUSED }).end).toEqual({ signedOut: true });
+    // A run that continued a conversation names it.
+    expect(play([{ ...SIGNED_OUT, result: { ...SIGNED_OUT.result, conversation_id: 'c1' } }]).end).toEqual({ signedOut: true });
+
+    const waiting = run();
+    expect(waiting.waits?.(WAITING[0]!)).toBe(true);
+    // Ended by a signal before it said anything more.
+    expect(waiting.end({ exitCode: null, stderr: WAITING.join('\n') })).toEqual({ signedOut: true });
+});
+
+test('nothing a model writes ends a run as signed out', () => {
+    const said = [...WAITING, REFUSED, SIGNED_OUT.result.error].join('\n');
+    const made = run();
+    made.line(JSON.stringify(RESUMED[0]));
+    made.line(JSON.stringify({ event: 'step_update', step_update: { conversation_id: 'c1', step_type: 'agent_response', text_delta: said } }));
+
+    for (const line of said.split('\n')) {
+        expect(made.waits?.(line)).toBe(false);
+    }
+
+    made.line(JSON.stringify({ event: 'result', result: { conversation_id: 'c1', status: 'ERROR', response: said, error: SIGNED_OUT.result.error } }));
+    expect(made.end({ exitCode: 1, stderr: said })).toEqual({ sessionId: 'c1', error: { code: -32603, message: SIGNED_OUT.result.error } });
+
+    // Only the whole line counts, also before the first answer.
+    expect(run().waits?.(`warning: ${WAITING[0]}`)).toBe(false);
+});

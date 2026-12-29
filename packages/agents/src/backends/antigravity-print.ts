@@ -16,6 +16,14 @@ const EFFORTS: ReadonlySet<string> = new Set(['none', 'low', 'medium', 'high', '
 // Over a person's own `always-proceed`, which would let a run do more than the mode it is given.
 const ASK_FIRST = JSON.stringify({ agentMode: '', toolPermission: 'request-review' });
 
+/*
+ * What agy 1.6.5 says when nobody is signed in. Without a terminal it leaves at once; with one, such as the console of a
+ * Windows host, it first prints a link and waits a minute for a code nobody can paste. It signs in before anything else,
+ * so these count only until its first line on stdout, and never once a model could have written them.
+ */
+const WAITS_FOR_SIGN_IN = 'Authentication required. Please visit the URL to log in:';
+const SIGNED_OUT = 'authentication failed or timed out';
+
 type Rights = 'ask' | 'edits' | 'all';
 
 /* `auto` gets the rights of accept-edits: agy's own auto mode was never compared with what it does over ACP. */
@@ -109,6 +117,8 @@ export function antigravityPrint(version: () => string | null): AcpPrintMode {
             const started = new Set<string>();
             const usage: Usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0, cachedReadTokens: 0, thoughtTokens: 0 };
             let result: Record<string, unknown> | null = null;
+            let lines = 0;
+            let waited = false;
 
             return {
                 args: [
@@ -124,7 +134,13 @@ export function antigravityPrint(version: () => string | null): AcpPrintMode {
                 ],
                 stdin: `${JSON.stringify({ event: 'user', message: { content: promptText(request.prompt) } })}\n`,
                 notes: noteOf(request.runtimeMode, rights),
+                waits: (line) => {
+                    waited ||= lines === 0 && line.trim() === WAITS_FOR_SIGN_IN;
+
+                    return waited;
+                },
                 line: (line) => {
+                    lines += 1;
                     const frame: unknown = JSON.parse(line);
 
                     if (isRecord(frame) && isRecord(frame.result)) {
@@ -148,6 +164,10 @@ export function antigravityPrint(version: () => string | null): AcpPrintMode {
                     return updatesOf(step, started);
                 },
                 end: ({ exitCode, stderr }): AcpPrintEnd => {
+                    if (waited || (lines === 1 && result?.status === 'ERROR' && result.error === SIGNED_OUT)) {
+                        return { signedOut: true };
+                    }
+
                     if (result === null) {
                         const said = stderr ?? `agy ended with ${exitCode === null ? 'a signal' : `code ${exitCode}`} and no answer`;
 

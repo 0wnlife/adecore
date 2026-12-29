@@ -38,3 +38,22 @@ test('a prompt goes over stdin, and a linked file by the path in its text', () =
 
     expect(QWEN_PRINT.run({ ...REQUEST, prompt }).stdin).toBe('read /tmp/a.txt');
 });
+
+test('a run nobody is signed in for ends as signed out, and an answer with the same words does not', () => {
+    const failed = (message: string) => JSON.stringify({ type: 'result', session_id: 's1', is_error: true, num_turns: 0, error: { message } });
+    const message = 'No auth type is selected. Please configure an auth type (e.g. via settings or `--auth-type`) before running in non-interactive mode.';
+
+    const end = (...lines: string[]) => {
+        const made = QWEN_PRINT.run(REQUEST);
+        lines.forEach((line) => made.line(line));
+
+        return made.end({ exitCode: 1, stderr: null });
+    };
+
+    expect(end(failed(message))).toEqual({ signedOut: true });
+    expect(end(failed('Qwen OAuth credentials expired. Please use /auth to re-authenticate with qwen-oauth.'))).toEqual({ signedOut: true });
+    expect(end(failed('Missing API key for OpenAI-compatible auth.'))).toMatchObject({ error: { message: 'Missing API key for OpenAI-compatible auth.' } });
+
+    const answered = JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: message }] } });
+    expect(end(answered, failed(message))).toMatchObject({ error: { message } });
+});
