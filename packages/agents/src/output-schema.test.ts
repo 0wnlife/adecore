@@ -12,7 +12,7 @@ function errorsOf(rule: unknown, value: unknown, rest: Record<string, unknown> =
     expect(outputSchemaProblem(schema)).toBeNull();
     const output = structuredOutputOf(schema, { value: { at: value } });
 
-    return output.state === 'valid' ? [] : (output.errors ?? []);
+    return output.state === 'invalid' ? output.errors : [];
 }
 
 describe('a schema a turn can answer in', () => {
@@ -54,6 +54,9 @@ describe('a schema a turn can answer in', () => {
         ['a remote reference', object({ at: { $ref: 'https://example.com/schema.json' } }), 'inside this one'],
         ['a reference to nothing', object({ at: { $ref: '#/$defs/gone' } }), 'inside this one'],
         ['a reference to what is no schema', object({ at: { $ref: '#/required' } }, { required: ['at'] }), 'inside this one'],
+        ['a reference to a boolean that is no schema', object({ at: { $ref: '#/uniqueItems' } }, { uniqueItems: true }), 'inside this one'],
+        ['a reference to a value of default', object({ at: { $ref: '#/default' } }, { default: false }), 'inside this one'],
+        ['a type named twice', object({ at: { type: ['string', 'string'] } }), '#/properties/at/type'],
         ['a reference into the prototype', object({ at: { $ref: '#/constructor' } }), 'inside this one'],
         ['more than it may weigh', object({ at: { description: 'x'.repeat(17_000) } }), 'larger than 16 KiB']
     ];
@@ -147,6 +150,13 @@ describe('an answer held to its schema', () => {
         expect(errorsOf({ $ref: '#/$defs/node' }, { name: 'a', next: {} }, rest)).toEqual(['/at/next: must have "name"']);
     });
 
+    test('follows a reference to a boolean schema, and to one under an escaped name', () => {
+        const rest = { $defs: { 'a/b~c': false } };
+
+        expect(errorsOf({ $ref: '#/$defs/a~1b~0c' }, 1, rest)).toEqual(['/at: is not allowed']);
+        expect(errorsOf({ $ref: '#/%24defs/a~1b~0c' }, 1, rest)).toEqual(['/at: is not allowed']);
+    });
+
     test('reads a property named after one of the prototype as any other', () => {
         const value = JSON.parse('{"__proto__": 1}') as unknown;
 
@@ -165,8 +175,57 @@ describe('an answer held to its schema', () => {
         expect(errorsOf({ $ref: '#/$defs/loop' }, 1, { $defs: { loop: { $ref: '#/$defs/loop' } } })).toEqual(['/: takes too much work to check']);
     });
 
-    test('names a bounded number of problems', () => {
+    test('counts every key and item it looks at, so a wide answer is given up on as soon as a small one', () => {
+        const wide = Array.from({ length: 1000 }, (_, i) => i);
+        const values = [wide, Object.fromEntries(wide.map((i) => [`key${i}`, i]))];
+
+        for (const [i, leaf] of [{ items: true }, { additionalProperties: true }].entries()) {
+            const $defs: Record<string, unknown> = { d0: leaf };
+
+            for (let level = 1; level <= 20; level++) {
+                $defs[`d${level}`] = { allOf: [{ $ref: `#/$defs/d${level - 1}` }, { $ref: `#/$defs/d${level - 1}` }] };
+            }
+
+            let looks = 0;
+            const watched = new Proxy(values[i]!, {
+                get: (target, name) => {
+                    looks += 1;
+
+                    return Reflect.get(target, name);
+                },
+                getOwnPropertyDescriptor: (target, name) => {
+                    looks += 1;
+
+                    return Reflect.getOwnPropertyDescriptor(target, name);
+                }
+            });
+
+            expect(errorsOf({ $ref: '#/$defs/d20' }, watched, { $defs })).toEqual(['/: takes too much work to check']);
+            expect(looks).toBeGreaterThan(1000);
+            expect(looks).toBeLessThan(2_000_000);
+        }
+    });
+
+    test('names a bounded number of problems, each of a bounded length', () => {
         expect(errorsOf({ items: { type: 'string' } }, Array(500).fill(1))).toHaveLength(20);
+        expect(errorsOf({ additionalProperties: false }, { ['x'.repeat(10_000)]: 1 })[0]!.length).toBe(500);
+    });
+
+    test('keeps no answer that nests too deep or is too large, also where no rule is about it', () => {
+        let deep: unknown = 1;
+
+        for (let i = 0; i < 50_000; i++) {
+            deep = [deep];
+        }
+
+        const large = { at: 'x'.repeat(1024 * 1024) };
+
+        expect(structuredOutputOf(object({}), { value: { deep } })).toEqual({ state: 'invalid', errors: ['/: nests deeper than 256 values'] });
+        expect(structuredOutputOf(object({}), { value: large })).toEqual({ state: 'invalid', errors: ['/: is larger than 1 MiB'] });
+        expect(structuredOutputOf(object({}), { errors: ['too short'], value: { deep } })).toEqual({
+            state: 'invalid',
+            errors: ['too short', '/: nests deeper than 256 values']
+        });
     });
 });
 

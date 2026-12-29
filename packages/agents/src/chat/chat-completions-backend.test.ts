@@ -62,7 +62,7 @@ interface Body {
 }
 
 /* A backend against a fake API that answers each request with the next response given. */
-async function rig(responses: Array<() => Response>, options: RigOptions = {}) {
+async function rig(responses: Array<() => Response | Promise<Response>>, options: RigOptions = {}) {
     const directory = options.directory ?? (await mkdtemp(join(tmpdir(), 'chat-completions-')));
 
     if (options.directory === undefined) {
@@ -600,6 +600,40 @@ describe('an answer in a JSON Schema', () => {
         await plain.backend.start();
         plain.backend.sendTurn(turn);
         expect(await plain.until(isDone)).toEqual({ type: 'turn.done', state: 'error', costUsd: 0, error: 'Api request failed (HTTP 400).' });
+    });
+
+    test('an error body that stays open costs a few seconds, and the turn still ends on its status', async () => {
+        jest.useFakeTimers();
+
+        try {
+            const answered = Promise.withResolvers<void>();
+            const reading = Promise.withResolvers<void>();
+            const answer = Promise.withResolvers<Response>();
+            const open = new ReadableStream<Uint8Array>({ pull: () => reading.resolve() }, { highWaterMark: 0 });
+
+            const chat = await rig([
+                () => {
+                    answered.resolve();
+
+                    return answer.promise;
+                }
+            ]);
+
+            await chat.backend.start();
+            chat.backend.sendTurn(asked);
+            await answered.promise;
+            // Its status came just before the request would have timed out.
+            jest.advanceTimersByTime(179_000);
+            answer.resolve(new Response(open, { status: 400 }));
+            await reading.promise;
+            jest.advanceTimersByTime(4_999);
+            expect(chat.events.some(isDone)).toBe(false);
+            jest.advanceTimersByTime(1);
+
+            expect(await chat.until(isDone)).toEqual({ type: 'turn.done', state: 'error', costUsd: 0, error: 'Api request failed (HTTP 400).' });
+        } finally {
+            jest.useRealTimers();
+        }
     });
 
     test('a stop does not wait for an error body that never ends', async () => {

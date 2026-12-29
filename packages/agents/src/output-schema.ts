@@ -11,17 +11,64 @@ import { errorText } from './error-text.ts';
 // Claude Code takes the schema on its command line, and Windows allows 32,767 characters for the whole of that.
 const MAX_SCHEMA_BYTES = 16 * 1024;
 const MAX_SCHEMA_DEPTH = 32;
-// A few hundred bytes of nested `$ref` can ask for more work than ever ends.
-const MAX_STEPS = 200_000;
+// A few hundred bytes of nested `$ref` can ask for more work than ever ends. Every key and item a check looks at counts.
+const MAX_STEPS = 500_000;
 const MAX_VALUE_DEPTH = 256;
+// An answer stays on its turn, which the host writes to disk and sends to every client that has the chat open.
+const MAX_ANSWER_BYTES = 1024 * 1024;
 const MAX_ERRORS = 20;
+const MAX_ERROR_LENGTH = 500;
 
-type Schema = Record<string, unknown> | boolean;
+const TYPES = ['object', 'array', 'string', 'number', 'integer', 'boolean', 'null'] as const;
+type JsonType = (typeof TYPES)[number];
+
+/* The rules that hold no schema of their own. */
+interface PlainRules {
+    readonly type?: JsonType | readonly JsonType[];
+    readonly enum?: readonly unknown[];
+    readonly const?: unknown;
+    readonly required?: readonly string[];
+    readonly uniqueItems?: boolean;
+    readonly minProperties?: number;
+    readonly maxProperties?: number;
+    readonly minItems?: number;
+    readonly maxItems?: number;
+    readonly minLength?: number;
+    readonly maxLength?: number;
+    readonly minimum?: number;
+    readonly maximum?: number;
+    readonly exclusiveMinimum?: number;
+    readonly exclusiveMaximum?: number;
+    readonly multipleOf?: number;
+}
+
+/* The rules that hold schemas: one, a list of them, or some by name. */
+interface NestedRules {
+    readonly additionalProperties?: Schema;
+    readonly propertyNames?: Schema;
+    readonly items?: Schema;
+    readonly not?: Schema;
+    readonly prefixItems?: readonly Schema[];
+    readonly anyOf?: readonly Schema[];
+    readonly oneOf?: readonly Schema[];
+    readonly allOf?: readonly Schema[];
+    readonly properties?: Readonly<Record<string, Schema>>;
+    readonly $defs?: Readonly<Record<string, Schema>>;
+    readonly definitions?: Readonly<Record<string, Schema>>;
+}
+
+/* An object schema `inspect` went over, so every rule in it has the shape this says. */
+interface Rules extends PlainRules, NestedRules {
+    readonly $ref?: string;
+}
+
+type Schema = Rules | boolean;
+
+/* An answer the CLI itself turned down, with its reasons. */
+export type RejectedAnswer = { errors: readonly string[]; value?: unknown };
 
 /* What a backend read as the answer of a turn: the value the CLI gave, or why the CLI itself turned it down. */
-export type BackendAnswer = { value: unknown } | { errors: readonly string[]; value?: unknown };
-
-const TYPES = ['object', 'array', 'string', 'number', 'integer', 'boolean', 'null'];
+export type BackendAnswer = { value: unknown } | RejectedAnswer;
 
 // Say something to a reader or a model and hold nothing back; `format` is one of these in JSON Schema 2020-12 as well.
 const ANNOTATIONS = new Set([
@@ -39,33 +86,47 @@ const ANNOTATIONS = new Set([
     'contentMediaType'
 ]);
 
+const isType = (value: unknown): boolean => TYPES.some((type) => type === value);
 const isCount = (value: unknown): boolean => typeof value === 'number' && Number.isInteger(value) && value >= 0;
 const isNumber = (value: unknown): boolean => typeof value === 'number';
 const isNames = (value: unknown): boolean => Array.isArray(value) && value.every((name) => typeof name === 'string');
 
-/* Every keyword that takes no schema, with what it has to hold. */
-const PLAIN_KEYWORDS = new Map<string, (value: unknown) => boolean>([
-    ['type', (value) => (Array.isArray(value) ? value.length > 0 && value.every((type) => TYPES.includes(type as string)) : TYPES.includes(value as string))],
-    ['enum', (value) => Array.isArray(value) && value.length > 0],
-    ['const', () => true],
-    ['required', isNames],
-    ['uniqueItems', (value) => typeof value === 'boolean'],
-    ['minProperties', isCount],
-    ['maxProperties', isCount],
-    ['minItems', isCount],
-    ['maxItems', isCount],
-    ['minLength', isCount],
-    ['maxLength', isCount],
-    ['minimum', isNumber],
-    ['maximum', isNumber],
-    ['exclusiveMinimum', isNumber],
-    ['exclusiveMaximum', isNumber],
-    ['multipleOf', (value) => typeof value === 'number' && value > 0]
-]);
+/* What each plain rule has to hold. Typed by the rules, so one without an entry here does not compile. */
+const PLAIN_RULES: { readonly [Name in keyof Required<PlainRules>]: (value: unknown) => boolean } = {
+    type: (value) => (Array.isArray(value) ? value.length > 0 && value.every(isType) && new Set(value).size === value.length : isType(value)),
+    enum: (value) => Array.isArray(value) && value.length > 0,
+    const: () => true,
+    required: isNames,
+    uniqueItems: (value) => typeof value === 'boolean',
+    minProperties: isCount,
+    maxProperties: isCount,
+    minItems: isCount,
+    maxItems: isCount,
+    minLength: isCount,
+    maxLength: isCount,
+    minimum: isNumber,
+    maximum: isNumber,
+    exclusiveMinimum: isNumber,
+    exclusiveMaximum: isNumber,
+    multipleOf: (value) => typeof value === 'number' && value > 0
+};
 
-const SCHEMA_KEYWORDS = new Set(['additionalProperties', 'propertyNames', 'items', 'not']);
-const SCHEMA_LIST_KEYWORDS = new Set(['prefixItems', 'anyOf', 'oneOf', 'allOf']);
-const SCHEMA_MAP_KEYWORDS = new Set(['properties', '$defs', 'definitions']);
+const NESTED_RULES: { readonly [Name in keyof Required<NestedRules>]: 'schema' | 'list' | 'names' } = {
+    additionalProperties: 'schema',
+    propertyNames: 'schema',
+    items: 'schema',
+    not: 'schema',
+    prefixItems: 'list',
+    anyOf: 'list',
+    oneOf: 'list',
+    allOf: 'list',
+    properties: 'names',
+    $defs: 'names',
+    definitions: 'names'
+};
+
+const plainRules = new Map(Object.entries(PLAIN_RULES));
+const nestedRules = new Map(Object.entries(NESTED_RULES));
 
 class SchemaProblem extends Error {}
 class TooMuchWork extends Error {}
@@ -74,42 +135,40 @@ function token(name: string): string {
     return name.replaceAll('~', '~0').replaceAll('/', '~1');
 }
 
-/* The schema a `$ref` inside the document points at, or undefined for one that points at nothing. */
-function resolveRef(root: unknown, ref: string): unknown {
+/* A `$ref` inside the document as the path `inspect` keeps a schema under; null for any other. */
+function refPath(ref: string): string | null {
     if (ref === '#') {
-        return root;
+        return ref;
     }
 
     if (!ref.startsWith('#/')) {
-        return undefined;
+        return null;
     }
-
-    let at: unknown = root;
 
     try {
-        for (const part of decodeURIComponent(ref.slice(2)).split('/')) {
-            const name = part.replaceAll('~1', '/').replaceAll('~0', '~');
+        const names = decodeURIComponent(ref.slice(2)).split('/');
 
-            if (typeof at !== 'object' || at === null || !Object.hasOwn(at, name)) {
-                return undefined;
-            }
-
-            at = (at as Record<string, unknown>)[name];
-        }
+        return `#/${names.map((name) => token(name.replaceAll('~1', '/').replaceAll('~0', '~'))).join('/')}`;
     } catch {
-        return undefined;
+        return null;
     }
+}
 
-    return at;
+/* A schema that was gone over, with what each `$ref` in it stands for. */
+interface Inspected {
+    readonly root: Schema;
+    readonly refs: ReadonlyMap<string, Schema>;
 }
 
 /* Walks a schema once and refuses every part of it a check could not hold an answer to. */
-function inspect(root: Record<string, unknown>): void {
-    const seen = new Set<unknown>();
-    const refs: { path: string; ref: string }[] = [];
+function inspect(document: ChatOutputSchema): Inspected {
+    const schemas = new Map<string, Schema>();
+    const found: { path: string; ref: string }[] = [];
 
     const visit = (schema: unknown, path: string, depth: number): void => {
         if (typeof schema === 'boolean') {
+            schemas.set(path, schema);
+
             return;
         }
 
@@ -121,7 +180,8 @@ function inspect(root: Record<string, unknown>): void {
             throw new SchemaProblem(`it nests deeper than ${MAX_SCHEMA_DEPTH} schemas`);
         }
 
-        seen.add(schema);
+        // The one place that says so; the loop below makes it true or throws.
+        schemas.set(path, schema as Rules);
 
         for (const [keyword, value] of Object.entries(schema)) {
             const at = `${path}/${token(keyword)}`;
@@ -130,21 +190,22 @@ function inspect(root: Record<string, unknown>): void {
                 continue;
             }
 
-            const holds = PLAIN_KEYWORDS.get(keyword);
+            const holds = plainRules.get(keyword);
+            const nested = nestedRules.get(keyword);
 
             if (holds !== undefined) {
                 if (!holds(value)) {
                     throw new SchemaProblem(`${at} has a value that keyword does not take`);
                 }
-            } else if (SCHEMA_KEYWORDS.has(keyword)) {
+            } else if (nested === 'schema') {
                 visit(value, at, depth + 1);
-            } else if (SCHEMA_LIST_KEYWORDS.has(keyword)) {
+            } else if (nested === 'list') {
                 if (!Array.isArray(value) || value.length === 0) {
                     throw new SchemaProblem(`${at} must be a list of schemas`);
                 }
 
                 value.forEach((entry, i) => visit(entry, `${at}/${i}`, depth + 1));
-            } else if (SCHEMA_MAP_KEYWORDS.has(keyword)) {
+            } else if (nested === 'names') {
                 if (!isRecord(value)) {
                     throw new SchemaProblem(`${at} must hold schemas by name`);
                 }
@@ -153,22 +214,27 @@ function inspect(root: Record<string, unknown>): void {
                     visit(entry, `${at}/${token(name)}`, depth + 1);
                 }
             } else if (keyword === '$ref' && typeof value === 'string') {
-                refs.push({ path: at, ref: value });
+                found.push({ path: at, ref: value });
             } else {
                 throw new SchemaProblem(`${at} is not supported`);
             }
         }
     };
 
-    visit(root, '#', 0);
+    visit(document, '#', 0);
+    const refs = new Map<string, Schema>();
 
-    for (const { path, ref } of refs) {
-        const target = resolveRef(root, ref);
+    for (const { path, ref } of found) {
+        const target = schemas.get(refPath(ref) ?? '');
 
-        if (typeof target !== 'boolean' && !seen.has(target)) {
+        if (target === undefined) {
             throw new SchemaProblem(`${path} must point at a schema inside this one`);
         }
+
+        refs.set(ref, target);
     }
+
+    return { root: schemas.get('#')!, refs };
 }
 
 /* The schema as plain JSON of its own, or why no turn can answer in it. */
@@ -206,19 +272,54 @@ function typeOf(value: unknown): string {
     return value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value;
 }
 
+/* Where a value sits in the answer, written out only for an error that is kept. */
+interface Place {
+    readonly parent: Place | null;
+    readonly name: string | number;
+}
+
+function pointer(place: Place | null): string {
+    const names: string[] = [];
+
+    for (let at = place; at !== null; at = at.parent) {
+        names.unshift(token(String(at.name)));
+    }
+
+    return `/${names.join('/')}`;
+}
+
+/* What was wrong with a value. With no room it only knows that something was, which is all `anyOf` and the like ask. */
+class Failures {
+    readonly texts: string[] = [];
+    any = false;
+    private readonly room: number;
+
+    constructor(room: number) {
+        this.room = room;
+    }
+
+    add(place: Place | null, text: () => string): void {
+        this.any = true;
+
+        if (this.texts.length < this.room) {
+            this.texts.push(`${pointer(place)}: ${text()}`.slice(0, MAX_ERROR_LENGTH));
+        }
+    }
+}
+
 class Check {
-    readonly errors: string[] = [];
-    private readonly root: Schema;
+    private readonly inspected: Inspected;
     private steps = 0;
 
-    constructor(root: Schema) {
-        this.root = root;
+    constructor(inspected: Inspected) {
+        this.inspected = inspected;
     }
 
     run(value: unknown): readonly string[] {
-        this.check(this.root, value, '', this.errors, 0);
+        const failures = new Failures(MAX_ERRORS);
+        this.check(this.inspected.root, value, null, failures, 0);
 
-        return this.errors;
+        return failures.texts;
     }
 
     private spend(steps: number): void {
@@ -229,94 +330,85 @@ class Check {
         }
     }
 
-    private passes(schema: Schema, value: unknown, path: string, depth: number): boolean {
-        const errors: string[] = [];
-        this.check(schema, value, path, errors, depth);
+    private passes(schema: Schema, value: unknown, depth: number): boolean {
+        const failures = new Failures(0);
+        this.check(schema, value, null, failures, depth);
 
-        return errors.length === 0;
+        return !failures.any;
     }
 
-    private check(schema: Schema, value: unknown, path: string, errors: string[], depth: number): void {
+    private check(schema: Schema, value: unknown, place: Place | null, failures: Failures, depth: number): void {
         this.spend(1);
 
         if (depth > MAX_VALUE_DEPTH) {
             throw new TooMuchWork();
         }
 
-        const fail = (text: string): void => {
-            if (errors.length < MAX_ERRORS) {
-                errors.push(`${path === '' ? '/' : path}: ${text}`);
-            }
-        };
-
         if (typeof schema === 'boolean') {
             if (!schema) {
-                fail('is not allowed');
+                failures.add(place, () => 'is not allowed');
             }
 
             return;
         }
 
-        if (typeof schema.$ref === 'string') {
-            this.check(resolveRef(this.root, schema.$ref) as Schema, value, path, errors, depth + 1);
+        const target = schema.$ref === undefined ? undefined : this.inspected.refs.get(schema.$ref);
+
+        if (target !== undefined) {
+            this.check(target, value, place, failures, depth + 1);
         }
 
         if (schema.type !== undefined) {
-            const types = (Array.isArray(schema.type) ? schema.type : [schema.type]) as string[];
-            const type = typeOf(value);
+            const types: readonly string[] = typeof schema.type === 'string' ? [schema.type] : schema.type;
 
-            if (!types.includes(type) && !(types.includes('integer') && Number.isInteger(value))) {
-                fail(`must be ${types.join(' or ')}`);
+            if (!types.includes(typeOf(value)) && !(types.includes('integer') && Number.isInteger(value))) {
+                failures.add(place, () => `must be ${types.join(' or ')}`);
 
                 return;
             }
         }
 
-        if (Array.isArray(schema.enum)) {
+        if (schema.enum !== undefined) {
             const key = this.keyOf(value);
 
             if (!schema.enum.some((entry) => this.keyOf(entry) === key)) {
-                fail('must be one of the values of enum');
+                failures.add(place, () => 'must be one of the values of enum');
             }
         }
 
         if (Object.hasOwn(schema, 'const') && this.keyOf(schema.const) !== this.keyOf(value)) {
-            fail('must be the value of const');
+            failures.add(place, () => 'must be the value of const');
         }
 
-        const all = (schema.allOf ?? []) as Schema[];
-        const any = schema.anyOf as Schema[] | undefined;
-        const one = schema.oneOf as Schema[] | undefined;
-
-        for (const entry of all) {
-            this.check(entry, value, path, errors, depth + 1);
+        for (const entry of schema.allOf ?? []) {
+            this.check(entry, value, place, failures, depth + 1);
         }
 
-        if (any !== undefined && !any.some((entry) => this.passes(entry, value, path, depth + 1))) {
-            fail('must match a schema of anyOf');
+        if (schema.anyOf !== undefined && !schema.anyOf.some((entry) => this.passes(entry, value, depth + 1))) {
+            failures.add(place, () => 'must match a schema of anyOf');
         }
 
-        if (one !== undefined && one.filter((entry) => this.passes(entry, value, path, depth + 1)).length !== 1) {
-            fail('must match exactly one schema of oneOf');
+        if (schema.oneOf !== undefined && schema.oneOf.filter((entry) => this.passes(entry, value, depth + 1)).length !== 1) {
+            failures.add(place, () => 'must match exactly one schema of oneOf');
         }
 
-        if (schema.not !== undefined && this.passes(schema.not as Schema, value, path, depth + 1)) {
-            fail('must not match the schema of not');
+        if (schema.not !== undefined && this.passes(schema.not, value, depth + 1)) {
+            failures.add(place, () => 'must not match the schema of not');
         }
 
         if (typeof value === 'string') {
-            this.checkString(schema, value, fail);
+            this.checkString(schema, value, place, failures);
         } else if (typeof value === 'number') {
-            this.checkNumber(schema, value, fail);
+            this.checkNumber(schema, value, place, failures);
         } else if (Array.isArray(value)) {
-            this.checkArray(schema, value, path, errors, fail, depth);
+            this.checkArray(schema, value, place, failures, depth);
         } else if (isRecord(value)) {
-            this.checkObject(schema, value, path, errors, fail, depth);
+            this.checkObject(schema, value, place, failures, depth);
         }
     }
 
-    private checkString(schema: Record<string, unknown>, value: string, fail: (text: string) => void): void {
-        if (schema.minLength === undefined && schema.maxLength === undefined) {
+    private checkString({ minLength, maxLength }: Rules, value: string, place: Place | null, failures: Failures): void {
+        if (minLength === undefined && maxLength === undefined) {
             return;
         }
 
@@ -328,32 +420,32 @@ class Check {
             length += 1;
         }
 
-        if (length < ((schema.minLength as number | undefined) ?? 0)) {
-            fail(`must have at least ${schema.minLength as number} characters`);
+        if (minLength !== undefined && length < minLength) {
+            failures.add(place, () => `must have at least ${minLength} characters`);
         }
 
-        if (length > ((schema.maxLength as number | undefined) ?? Infinity)) {
-            fail(`must have at most ${schema.maxLength as number} characters`);
+        if (maxLength !== undefined && length > maxLength) {
+            failures.add(place, () => `must have at most ${maxLength} characters`);
         }
     }
 
-    private checkNumber(schema: Record<string, unknown>, value: number, fail: (text: string) => void): void {
-        const { minimum, maximum, exclusiveMinimum, exclusiveMaximum, multipleOf } = schema as Record<string, number | undefined>;
+    private checkNumber(schema: Rules, value: number, place: Place | null, failures: Failures): void {
+        const { minimum, maximum, exclusiveMinimum, exclusiveMaximum, multipleOf } = schema;
 
         if (minimum !== undefined && value < minimum) {
-            fail(`must be at least ${minimum}`);
+            failures.add(place, () => `must be at least ${minimum}`);
         }
 
         if (maximum !== undefined && value > maximum) {
-            fail(`must be at most ${maximum}`);
+            failures.add(place, () => `must be at most ${maximum}`);
         }
 
         if (exclusiveMinimum !== undefined && value <= exclusiveMinimum) {
-            fail(`must be more than ${exclusiveMinimum}`);
+            failures.add(place, () => `must be more than ${exclusiveMinimum}`);
         }
 
         if (exclusiveMaximum !== undefined && value >= exclusiveMaximum) {
-            fail(`must be less than ${exclusiveMaximum}`);
+            failures.add(place, () => `must be less than ${exclusiveMaximum}`);
         }
 
         if (multipleOf !== undefined) {
@@ -361,72 +453,77 @@ class Check {
 
             // 0.3 / 0.1 is a hair under 3 in binary, and still a multiple.
             if (!(Math.abs(times - Math.round(times)) <= Math.abs(times) * Number.EPSILON * 2)) {
-                fail(`must be a multiple of ${multipleOf}`);
+                failures.add(place, () => `must be a multiple of ${multipleOf}`);
             }
         }
     }
 
-    private checkArray(schema: Record<string, unknown>, value: unknown[], path: string, errors: string[], fail: (text: string) => void, depth: number): void {
-        if (value.length < ((schema.minItems as number | undefined) ?? 0)) {
-            fail(`must have at least ${schema.minItems as number} items`);
+    private checkArray(schema: Rules, value: readonly unknown[], place: Place | null, failures: Failures, depth: number): void {
+        const { minItems, maxItems, uniqueItems, items, prefixItems = [] } = schema;
+
+        if (minItems !== undefined && value.length < minItems) {
+            failures.add(place, () => `must have at least ${minItems} items`);
         }
 
-        if (value.length > ((schema.maxItems as number | undefined) ?? Infinity)) {
-            fail(`must have at most ${schema.maxItems as number} items`);
+        if (maxItems !== undefined && value.length > maxItems) {
+            failures.add(place, () => `must have at most ${maxItems} items`);
         }
 
-        if (schema.uniqueItems === true && new Set(value.map((entry) => this.keyOf(entry))).size !== value.length) {
-            fail('must not hold the same item twice');
+        if (uniqueItems === true && new Set(value.map((entry) => this.keyOf(entry))).size !== value.length) {
+            failures.add(place, () => 'must not hold the same item twice');
         }
 
-        const prefix = (schema.prefixItems ?? []) as Schema[];
+        // Items no rule is about are left alone, so each one visited here is counted by its own check.
+        const ruled = items === undefined ? Math.min(prefixItems.length, value.length) : value.length;
 
-        value.forEach((entry, i) => {
-            const rule = (i < prefix.length ? prefix[i] : schema.items) as Schema | undefined;
+        for (let i = 0; i < ruled; i++) {
+            const rule = prefixItems[i] ?? items;
 
             if (rule !== undefined) {
-                this.check(rule, entry, `${path}/${i}`, errors, depth + 1);
+                this.check(rule, value[i], { parent: place, name: i }, failures, depth + 1);
             }
-        });
+        }
     }
 
-    private checkObject(
-        schema: Record<string, unknown>,
-        value: Record<string, unknown>,
-        path: string,
-        errors: string[],
-        fail: (text: string) => void,
-        depth: number
-    ): void {
-        const names = Object.keys(value);
-        const properties = (schema.properties ?? {}) as Record<string, Schema>;
-        const required = (schema.required ?? []) as string[];
+    private checkObject(schema: Rules, value: Record<string, unknown>, place: Place | null, failures: Failures, depth: number): void {
+        const { properties, additionalProperties, propertyNames, required = [], minProperties, maxProperties } = schema;
         this.spend(required.length);
 
         for (const name of required) {
             if (!Object.hasOwn(value, name)) {
-                fail(`must have "${name}"`);
+                failures.add(place, () => `must have "${name}"`);
             }
         }
 
-        if (names.length < ((schema.minProperties as number | undefined) ?? 0)) {
-            fail(`must have at least ${schema.minProperties as number} properties`);
+        if ((properties ?? additionalProperties ?? propertyNames ?? minProperties ?? maxProperties) === undefined) {
+            return;
         }
 
-        if (names.length > ((schema.maxProperties as number | undefined) ?? Infinity)) {
-            fail(`must have at most ${schema.maxProperties as number} properties`);
+        const names = Object.keys(value);
+        this.spend(names.length);
+
+        if (minProperties !== undefined && names.length < minProperties) {
+            failures.add(place, () => `must have at least ${minProperties} properties`);
+        }
+
+        if (maxProperties !== undefined && names.length > maxProperties) {
+            failures.add(place, () => `must have at most ${maxProperties} properties`);
+        }
+
+        if ((properties ?? additionalProperties ?? propertyNames) === undefined) {
+            return;
         }
 
         for (const name of names) {
-            const at = `${path}/${token(name)}`;
-            const rule = Object.hasOwn(properties, name) ? properties[name] : (schema.additionalProperties as Schema | undefined);
+            const rule = properties !== undefined && Object.hasOwn(properties, name) ? properties[name] : additionalProperties;
+            const at: Place = { parent: place, name };
 
             if (rule !== undefined) {
-                this.check(rule, value[name], at, errors, depth + 1);
+                this.check(rule, value[name], at, failures, depth + 1);
             }
 
-            if (schema.propertyNames !== undefined && !this.passes(schema.propertyNames as Schema, name, at, depth + 1)) {
-                fail(`must not have a property named "${name}"`);
+            if (propertyNames !== undefined && !this.passes(propertyNames, name, depth + 1)) {
+                failures.add(at, () => `must not have a property named "${name}"`);
             }
         }
     }
@@ -446,7 +543,7 @@ class Check {
         if (isRecord(value)) {
             return `{${Object.keys(value)
                 .sort()
-                .map((name) => `${JSON.stringify(name)}:${this.keyOf(value[name], depth + 1)}`)
+                .map((name) => `${this.keyOf(name)}:${this.keyOf(value[name], depth + 1)}`)
                 .join()}}`;
         }
 
@@ -462,10 +559,44 @@ class Check {
 /* What is wrong with an answer, one line per problem with the path of the value it is about; empty for a valid one. */
 function outputErrors(schema: ChatOutputSchema, value: unknown): readonly string[] {
     try {
-        return new Check(schema).run(value);
+        return new Check(inspect(schema)).run(value);
     } catch (error) {
         return [error instanceof TooMuchWork ? '/: takes too much work to check' : `/: could not be checked (${errorText(error)})`];
     }
+}
+
+function nestsTooDeep(answer: unknown): boolean {
+    const left: { value: unknown; depth: number }[] = [{ value: answer, depth: 0 }];
+
+    for (let next = left.pop(); next !== undefined; next = left.pop()) {
+        const { value, depth } = next;
+
+        if (typeof value !== 'object' || value === null) {
+            continue;
+        }
+
+        if (depth >= MAX_VALUE_DEPTH) {
+            return true;
+        }
+
+        for (const entry of Object.values(value)) {
+            left.push({ value: entry, depth: depth + 1 });
+        }
+    }
+
+    return false;
+}
+
+/*
+ * Why an answer cannot stay on its turn, whatever its schema says of it: one that nests deep enough cannot be written as
+ * JSON at all, and would keep the whole chat from being saved.
+ */
+function keepingProblem(value: unknown): string | null {
+    if (nestsTooDeep(value)) {
+        return `/: nests deeper than ${MAX_VALUE_DEPTH} values`;
+    }
+
+    return Buffer.byteLength(JSON.stringify(value) ?? '') > MAX_ANSWER_BYTES ? `/: is larger than ${MAX_ANSWER_BYTES / 1024 / 1024} MiB` : null;
 }
 
 /* What a finished turn that was asked for this schema came back with. */
@@ -474,8 +605,18 @@ export function structuredOutputOf(schema: ChatOutputSchema, answer: BackendAnsw
         return { state: 'missing' };
     }
 
+    const problem = keepingProblem(answer.value);
+
     if ('errors' in answer) {
-        return { state: 'invalid', errors: [...answer.errors], ...(answer.value === undefined ? {} : { value: answer.value }) };
+        return {
+            state: 'invalid',
+            errors: [...answer.errors, ...(problem === null ? [] : [problem])],
+            ...(answer.value === undefined || problem !== null ? {} : { value: answer.value })
+        };
+    }
+
+    if (problem !== null) {
+        return { state: 'invalid', errors: [problem] };
     }
 
     const errors = outputErrors(schema, answer.value);

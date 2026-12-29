@@ -55,7 +55,10 @@ test('an agent that takes a schema over ACP never runs its print mode', async ()
 
 test('the end of a run says what came of the schema', async () => {
     const cases: Array<[(run: Run) => void, Partial<ChatTurnItem>, string?]> = [
-        [answers(result({ structured_result: { count: 'seven' } })), { state: 'done', structuredOutput: { state: 'invalid', value: { count: 'seven' } } }],
+        [
+            answers(result({ structured_result: { count: 'seven' } })),
+            { state: 'done', structuredOutput: { state: 'invalid', errors: expect.any(Array), value: { count: 'seven' } } }
+        ],
         [answers(result({ result: 'no answer' })), { state: 'done', structuredOutput: { state: 'missing' } }],
         [answers(failure('structured_output_missing')), { state: 'done', structuredOutput: { state: 'missing' } }],
         [answers(failure('max_turns')), { state: 'done', structuredOutput: { state: 'missing' } }],

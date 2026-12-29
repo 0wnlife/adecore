@@ -242,7 +242,7 @@ Some agents answer in a schema only in a single run from the command line. A wor
 
 An `AcpPrintMode` says how a run is started and read:
 
-- `run(request)` makes one run. The `AcpPrintRequest` is in ACP's own words: the folders, the session to go on in, the `prompt` blocks (`promptText` gives their text), the `responseFormat`, the model, the effort and the runtime mode.
+- `run(request)` makes one run. The `AcpPrintRequest` is in ACP's own words: the folders, the session to go on in, the `prompt` as `AcpPrintBlock`s (`promptText` gives their text), the `responseFormat`, the model, the effort and the runtime mode.
 - `acpArgs` are the arguments that start the agent as an ACP server, such as `--acp`. A run leaves them out and keeps every other argument of the launch in front of its own, so `node cli.js --sandbox --acp` runs as `node cli.js --sandbox --json-schema=...`.
 - `since` is the oldest version the mode was checked on. An agent that names an older one in `initialize`, or none, takes no schema, and a turn with one ends with `output-schema-unsupported`. Antigravity's is 1.6.5. `QWEN_PRINT` has none, since it was never run.
 
@@ -250,9 +250,9 @@ An `AcpPrintRun` is what `run` answers:
 
 - `args`, `stdin` and `env` start the run. Put the prompt on stdin, since other users of the machine can read a command line.
 - `notes` are warnings for the thread, such as rights the run goes without.
-- `line(line)` reads one line of output into an `AcpPrintLine`: the `session` as soon as a line names it, so a run that is killed is still continued, and the `updates` for the thread.
+- `line(line)` reads one line of output into an `AcpPrintLine`: the `session` as soon as a line names it, so a run that is killed is still continued, and the `updates` for the thread, each an `AcpPrintUpdate`.
 - `waits(line)` reads one line of stderr, where a mode has it. `true` ends the run now, for one that waits for something nobody can give it.
-- `end(exit)` gets an `AcpPrintExit` and returns an `AcpPrintEnd`: a `stopReason` with the `output`, an `error` (`schemaRefused` when it is about the schema), `signedOut`, or `sessionLost` for a session the agent no longer has. `usage` goes with a run that failed as well.
+- `end(exit)` gets an `AcpPrintExit` and returns an `AcpPrintEnd`: a `stopReason` (`AcpPrintStop`) with the `output`, an `error` (`schemaRefused` when it is about the schema), `signedOut`, or `sessionLost` for a session the agent no longer has. `usage`, an `AcpPrintUsage`, goes with a run that failed as well.
 
 `textUpdate`, `toolStarted` and `toolEnded` make the updates. `endedWithoutResult` makes the end of a run that only wrote to stderr, without the links in it. `deniedNote` and `effortNote` word the two notes every mode needs.
 
@@ -265,6 +265,7 @@ What to know of a run:
 - **Capability.** `structuredOutput` is `session` and `structuredOutputKnown()` is `true` once the agent said that it takes no schema over ACP. Turns with a schema then go straight to the print mode, so an update of the agent that adds it over ACP is seen at its next start over ACP: a turn without a schema, or the account check.
 - **Sign-in.** Nobody can sign in during a run, so one that asks for it is ended. The turn fails with "Antigravity is not signed in" and the `loginHint` of the spec, and is marked as one to sign in for, as a refused login of Claude Code is. The link the agent prints is shown nowhere.
 - **Schema.** Both agents take it on their command line, so other users of the machine can read it there.
+- **Goals.** `/goal` with a schema runs as any prompt, and the agent works on toward the goal inside that one run, so the turn has one answer. Antigravity gives the last one, once it says the goal is met or stops trying. Qwen Code ends at the first answer that fits and pauses the goal. A command that only shows or clears a goal of Qwen Code gives no answer, which is `missing`.
 - **Usage.** `onUsage` hears of every run that says what it spent, also a stopped or failed one, under the session it ran in.
 - **Stop.** The run gets a SIGTERM, then a SIGKILL, and the turn ends as `aborted`.
 - **What it starts.** A server or watcher a run leaves behind ends with the run, with the same two signals, since no later turn knows of it. Windows has no process groups, so there only a stop reaches what a run started.

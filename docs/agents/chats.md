@@ -57,9 +57,9 @@ async function askVerdict(chats: ChatCore, chatId: string): Promise<string> {
 | `invalid` | There was an answer that breaks the schema: `errors` says where, and `value` holds it when the CLI gave one |
 | `missing` | The turn ended without an answer in the schema |
 
-All three belong to a turn that is `done`. A turn that failed or was stopped has no `structuredOutput`. A turn the agent opened that the next message closes before it answered is `done` and `missing`. Nothing asks the agent again by itself: a host that wants another try sends another message with the schema.
+Check `state` first: only a `valid` one is sure to have a `value`, and only an `invalid` one has `errors`. All three belong to a turn that is `done`. A turn that failed or was stopped has no `structuredOutput`. A turn the agent opened that the next message closes before it answered is `done` and `missing`. Nothing asks the agent again by itself: a host that wants another try sends another message with the schema.
 
-The option is the host's. `chat.send` on the wire does not take it, but clients do see the schema and the result on the turn. [`capabilities.structuredOutput`](/agent-contracts/providers#providers) says whether a CLI takes a schema, for each turn or for its whole process, and `structuredOutput: false` on a model says that this one does not.
+The option is the host's. `chat.send` on the wire does not take it, but clients do see the schema and the result on the turn. [`capabilities.structuredOutput`](/agent-contracts/providers#providers) says whether a CLI takes a schema, for each turn or for its whole process, and `structuredOutput: false` on a model says that this one does not. A host asks `outputSchemaSupport(provider, model)` from `@adecore/agents/providers` for both at once. It answers with an `OutputSchemaSupport`: `supported`, `unsupported-model`, `unsupported-provider`, or `unknown` for an agent that says it only once it runs.
 
 ### Refusals
 
@@ -70,6 +70,7 @@ A turn that asks for a schema never runs without one. Where it is refused depend
 | At the send: the provider or the model takes no schema | The send fails with `output-schema-unsupported`, and nothing is queued or started |
 | At the send: the schema cannot be used | The send fails with `output-schema-invalid` |
 | When the turn is about to run: the model changed while the message waited, or an agent said only at its start that it takes none | The turn ends as `error` with `errorCode: 'output-schema-unsupported'`. The prompt never went out |
+| When the turn is about to run: it sets or resumes a [goal](#goals) on Codex | The same. No goal is set or changed |
 | While the turn runs: the CLI or its API turned this schema down | The turn ends as `error` with `errorCode: 'output-schema-refused'` |
 
 The reason to show is the error note in the turn. As after every failed turn, the queue waits for the person. A turn that goes on with earlier work in the same schema is refused the same way.
@@ -79,11 +80,14 @@ The reason to show is the error note in the turn. As after every failed turn, th
 The schema goes with the work it was sent for:
 
 - A message with a schema gets a turn of its own. It waits in the queue, with its schema, also when it was sent as a steer. A plain message can still steer into a turn that has one.
-- A turn that goes on with the work of the one before it (a finished task, a message from another chat, a limit that lifted) answers in the same schema. So the turn that hands out the work can be `missing` and a later one `valid`. The next message a person or the host sends without a schema drops it.
+- A turn that goes on with that work (a finished task, a message from another chat, a limit that lifted) answers in the same schema. So the turn that hands out the work can be `missing` and a later one `valid`. A summary for a fork or a compaction in between has no schema and changes nothing about that.
+- The next message without a schema drops it, and so does a task another agent gives the chat. `info.schemaTurnId` names the turn whose schema still counts. A host that opens a turn with `ChatSession.wake` says in `work` what it is: `continued` goes on with the work, `new` is an assignment of its own, and `aside` is neither.
+- A queued message edited with a schema takes that one. Edited without, it keeps the one it had.
+- An optional Codex question can outlive its turn. The turn its answer starts has the schema of the turn that asked.
 - A turn resumed after a restart keeps its schema.
 - Where the capability is `session`, another schema, or none after one, starts a new process that resumes the conversation. The message waits while background work of the old process still runs. A turn the CLI opens by itself in that process has its schema too.
 
-`outputSchemaProblem(schema)` says why a schema cannot be used, or returns `null`. A send with such a schema fails with `output-schema-invalid` and that reason. A host that stores schemas checks them with it when they come in. A schema may come from someone you do not trust, so the check generates no code, runs no regular expression and gives up on an answer that takes too much work, which is then `invalid`. These are the limits:
+`outputSchemaProblem(schema)` says why a schema cannot be used, or returns `null`. A send with such a schema fails with `output-schema-invalid` and that reason. A host that stores schemas checks them with it when they come in. A schema may come from someone you do not trust, so the check generates no code, runs no regular expression and gives up on an answer that takes too much work, which is then `invalid`. An answer larger than 1 MiB or deeper than 256 levels is `invalid` as well, and has no `value`. These are the limits of a schema:
 
 - The root has `"type": "object"`, and the whole schema is at most 16 KiB of JSON and 32 levels deep.
 - It takes `type`, `enum`, `const`, `properties`, `required`, `additionalProperties`, `propertyNames`, `items`, `prefixItems`, `anyOf`, `oneOf`, `allOf`, `not`, `$defs`, `definitions`, a `$ref` inside the schema, and the limits on numbers, lengths and counts.
@@ -137,7 +141,7 @@ new ChatCore({ ...options, sidecars: [plans] });
 
 ## Goals
 
-`/goal <objective>` sets a goal and `/goal` alone shows its state. `/goal pause`, `/goal resume` and `/goal clear` act on it. The goal is `info.goal`. Claude Code pursues it within one turn. Its check sees only the CLI's own background work, so while a task the chat gave still owes it a wake (`taskRows`), the turn ends at the check instead of sending the agent on, and the goal stays active until the wake's turn checks it again. When Claude Code ends a turn because its Stop hooks sent the agent back too many times in a row, the goal is paused with a note, and the next message takes it up again. Codex opens further turns itself until the goal is met. Stopping a Codex turn pauses its goal first.
+`/goal <objective>` sets a goal and `/goal` alone shows its state. `/goal pause`, `/goal resume` and `/goal clear` act on it. The goal is `info.goal`. Claude Code pursues it within one turn. Its check sees only the CLI's own background work, so while a task the chat gave still owes it a wake (`taskRows`), the turn ends at the check instead of sending the agent on, and the goal stays active until the wake's turn checks it again. When Claude Code ends a turn because its Stop hooks sent the agent back too many times in a row, the goal is paused with a note, and the next message takes it up again. Codex opens further turns itself until the goal is met, and takes no JSON Schema for those. So on Codex `/goal <objective>` and `/goal resume` with an [`outputSchema`](#structured-output) end as an error with `output-schema-unsupported` before the goal changes. Stopping a Codex turn pauses its goal first.
 
 While a goal is active, messages queue, `delivery: "steer"` included. `chat.goal` pauses, resumes or clears without a turn on a CLI with goal calls. Otherwise it sends `/goal` as a turn and fails with `chat-busy` during a turn. A met goal clears from `info.goal` on the next message.
 
