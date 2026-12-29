@@ -462,8 +462,6 @@ export function antigravityUsageDirectory(home: string): string {
  * the version probe found older than the floor offers no chat and starts none.
  */
 export function createAntigravityProvider(options: AntigravityProviderOptions = {}): ChatProvider {
-    let version: string | null = null;
-
     const base = createAcpProvider({
         ...ANTIGRAVITY_SPEC,
         print: ANTIGRAVITY_PRINT,
@@ -475,6 +473,7 @@ export function createAntigravityProvider(options: AntigravityProviderOptions = 
         ...(options.usageLog === undefined ? {} : { usageLog: options.usageLog })
     });
 
+    let version: string | null = null;
     const tooOld = (): boolean => version !== null && olderThan(version, ANTIGRAVITY_MIN_VERSION);
 
     return {
