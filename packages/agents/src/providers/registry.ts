@@ -5,6 +5,7 @@ import { createClaudeProvider } from './claude-provider.ts';
 import { createCodexProvider } from './codex-provider.ts';
 import type { CliDetection } from './detect.ts';
 import { cliExecutable, type ChatProvider } from './provider.ts';
+import { outputSchemaSupport } from './schema-support.ts';
 
 // How long a "is it installed" answer stays good; an install mid-session shows up on the next check.
 const DETECTION_TTL_MS = 60_000;
@@ -55,14 +56,12 @@ function shippedProviders(): ChatProvider[] {
 
 /*
  * The models as a client reads them. It takes a model that says nothing of a schema as one that follows the provider, so
- * where the session refuses such a model, the list says so. An agent that has yet to say what it takes is not refused yet.
+ * where a message with one is refused on that model, the list says so.
  */
 function offeredModels(provider: ChatProvider): ModelInfo[] {
-    const models = provider.catalog.list();
-
-    return provider.structuredOutputByModel === true && provider.structuredOutputKnown?.() !== false
-        ? models.map((model) => ({ ...model, structuredOutput: model.structuredOutput === true }))
-        : models;
+    return provider.catalog
+        .list()
+        .map((model) => (outputSchemaSupport(provider, model.slug) === 'unsupported-model' ? { ...model, structuredOutput: false } : model));
 }
 
 export interface ProviderRegistryOptions {
