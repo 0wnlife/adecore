@@ -58,9 +58,11 @@ export interface FakeAcpOptions {
     refusesNewer?: boolean;
     // Advertises and answers `session/fork`: the new session starts with the prompts of the one it copies.
     fork?: boolean;
-    // Announces that a prompt may carry a JSON Schema, by the proposal of the protocol. Absent ignores one, as an agent
-    // does that knows no such field.
-    outputSchemas?: 'announced';
+    // Takes a JSON Schema with a prompt: `announced` by the proposal of the protocol, `grok` in the `_meta` Grok reads
+    // without a word in `initialize`. Absent ignores one, as an agent does that knows no such field.
+    outputSchemas?: 'announced' | 'grok';
+    // The version `initialize` names in its `_meta` with no `agentInfo` beside it, as Grok does.
+    metaVersion?: string;
 }
 
 // What agy 1.5.15 answers `authenticate` with where no browser opens (`antigravity-1.5.15-no-browser.json`).
@@ -203,9 +205,17 @@ export function fakeAcpWith(options: FakeAcpOptions): FakeCli {
             // The answer the prompt names, in the place this agent has for it when the prompt carried a schema.
             if (last.startsWith('answer:')) {
                 const value: unknown = JSON.parse(last.slice(7));
-                const given = options.outputSchemas !== undefined && params.responseFormat !== undefined;
+                const asked = options.outputSchemas === 'grok' ? (params._meta as Frame | undefined)?.outputSchema : params.responseFormat;
+                const given = options.outputSchemas !== undefined && asked !== undefined;
                 say('answered');
-                endTurn('end_turn', given ? { output: value } : {});
+                endTurn('end_turn', !given ? {} : options.outputSchemas === 'grok' ? { _meta: { structuredOutput: value } } : { output: value });
+
+                return;
+            }
+
+            // Grok's end of a turn whose answer never fit the schema, or whose schema it could not use.
+            if (last.startsWith('no answer:')) {
+                endTurn('end_turn', { _meta: { structuredOutputError: last.slice(10).trim() } });
 
                 return;
             }
@@ -462,7 +472,9 @@ export function fakeAcpWith(options: FakeAcpOptions): FakeCli {
                             }
                         },
                         authMethods: [...(options.authMethod === undefined ? [] : [{ id: options.authMethod, name: 'Sign in' }]), ...(options.signIns ?? [])],
-                        agentInfo: { name: 'fake-acp', title: 'Fake ACP', version: options.version ?? '0.0.1' }
+                        ...(options.metaVersion === undefined
+                            ? { agentInfo: { name: 'fake-acp', title: 'Fake ACP', version: options.version ?? '0.0.1' } }
+                            : { _meta: { agentVersion: options.metaVersion } })
                     });
 
                     return;

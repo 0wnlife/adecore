@@ -218,18 +218,18 @@ A turn with an [`outputSchema`](/agents/chats#structured-output) needs a field f
 | Way | When | On the prompt | The answer |
 | --- | --- | --- | --- |
 | The protocol's proposal | The agent lists `jsonSchema` under `responseFormat` in its prompt capabilities, over either version | `responseFormat: { type: 'jsonSchema', schema }` | `output` beside the `stopReason` |
-| The agent's own, `outputSchemas` in its spec | The agent is new enough and speaks version 1 | What the spec says | What the spec says |
+| Grok's own, `outputSchemas` in its spec | Grok 1.0.45 or newer over version 1 | `_meta.outputSchema` | `_meta.structuredOutput`, or why there is none in `_meta.structuredOutputError` |
 
 The first is [a proposal](https://github.com/agentclientprotocol/agent-client-protocol/pull/3114) that is not accepted, so its names may still change. No agent is known to follow it yet.
 
-Any other agent takes no schema. An agent ignores a field it does not know without a word, so nothing is sent on a guess: an agent that announces nothing, one older than its spec asks and one that names no version are all refused. The backend does not ask for JSON in the prompt instead.
+Any other agent takes no schema. An agent ignores a field it does not know without a word, so nothing is sent on a guess: an agent that announces nothing, an older Grok and one that names no version are all refused. The backend does not ask for JSON in the prompt instead.
 
 An agent says what it takes only when a process of it starts. Until the first one did, `structuredOutputKnown()` is `false`, and a message with a schema starts the agent to find out. After that `capabilities.structuredOutput` is `turn` or absent, and `onOutputSchemas(takes)` tells the host with each start. Nothing of this is kept in `catalogStore`, since an updated agent may answer otherwise.
 
-A prompt refused with `-32602` (invalid params) ends the turn with `output-schema-refused` when the message of that error is about the schema, and as any failed turn when it is not. A message that steers the turn with `steer: 'prompt'` carries the schema too.
+A prompt refused with `-32602` (invalid params) ends the turn with `output-schema-refused` when the message of that error is about the schema, and as any failed turn when it is not. So does a schema Grok says it cannot use. A message that steers the turn with `steer: 'prompt'` carries the schema too.
 
 ## What it leaves out
 
 Plan limits, file system and terminal client capabilities, MCP servers over stdio, `elicitation/create`, notices and compaction updates. `compaction` is `none` unless the agent lists a `compact` command.
 
-`@adecore/agents/testing` has `fakeAcpWith`, an agent for backend tests that can require a login (`authMethod`) or refuse one where no browser opens (`noBrowser`), support `session/close` (`closeSession`) or `session/delete` (`deleteSession`), report `usage` per prompt (`turnUsage`), name a version in `initialize` (`version`), take a JSON Schema with a prompt (`outputSchemas`), name context windows (`contextWindows`), list slash commands (`commands`) or take MCP servers over HTTP or SSE (`mcp`). A prompt `mcp: <server> <tool>` asks permission for a tool of that server as Antigravity marks it, and `use_tool: <server>__<tool>` as Grok does. With `outputSchemas`, a prompt `answer: <json>` gives that answer. A prompt `continued` sends one message that goes on under its `messageId` after a thought.
+`@adecore/agents/testing` has `fakeAcpWith`, an agent for backend tests that can require a login (`authMethod`) or refuse one where no browser opens (`noBrowser`), support `session/close` (`closeSession`) or `session/delete` (`deleteSession`), report `usage` per prompt (`turnUsage`), name a version in `initialize` (`version`, or `metaVersion` where Grok has it), take a JSON Schema with a prompt (`outputSchemas`), name context windows (`contextWindows`), list slash commands (`commands`) or take MCP servers over HTTP or SSE (`mcp`). A prompt `mcp: <server> <tool>` asks permission for a tool of that server as Antigravity marks it, and `use_tool: <server>__<tool>` as Grok does. With `outputSchemas`, a prompt `answer: <json>` gives that answer. A prompt `continued` sends one message that goes on under its `messageId` after a thought.
