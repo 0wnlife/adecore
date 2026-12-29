@@ -174,9 +174,10 @@ test('a turn with a schema runs in the print mode once the agent said it takes n
 
     // The host has yet to hear from the agent, so the first turn starts it and moves on once it says it takes none.
     expect(chat.provider.structuredOutputKnown?.()).toBe(false);
+    expect(chat.provider.capabilities).toMatchObject({ structuredOutputMcp: false });
     expect(chat.provider.capabilities.structuredOutput).toBeUndefined();
     expect((await chat.ask('count them', COUNT)).structuredOutput).toEqual({ state: 'valid', value: { count: 7 } });
-    expect(chat.provider.capabilities).toMatchObject({ structuredOutput: 'session' });
+    expect(chat.provider.capabilities).toMatchObject({ structuredOutput: 'session', structuredOutputMcp: false });
     expect(chat.agent.started).toHaveLength(1);
     expect(chat.session.info.agentSessionId).toBe(SESSION);
 
@@ -209,9 +210,11 @@ test('turns with and without a schema share one session, and never two processes
 
 test('an agent that takes a schema over ACP never runs its print mode', async () => {
     const chat = qwenChat({ acp: { outputSchemas: 'announced' } });
+    expect(chat.provider.capabilities.structuredOutputMcp).toBe(false);
 
     expect((await chat.ask('answer: {"count":7}', COUNT)).structuredOutput).toEqual({ state: 'valid', value: { count: 7 } });
     expect(chat.provider.capabilities.structuredOutput).toBe('turn');
+    expect(chat.provider.capabilities).not.toHaveProperty('structuredOutputMcp');
     expect(chat.runs).toHaveLength(0);
     await chat.session.dispose();
 });

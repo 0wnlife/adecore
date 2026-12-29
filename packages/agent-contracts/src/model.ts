@@ -142,7 +142,10 @@ export const ProviderCapabilitiesSchema = z.object({
     skills: z.boolean().optional(),
     // Whether a turn can answer in a JSON Schema, and what another schema costs: nothing (`turn`), or a new process of the
     // CLI on the same conversation (`session`). Absent where it cannot. A model may still refuse one: see `ModelInfo`.
-    structuredOutput: z.enum(['turn', 'session']).optional()
+    structuredOutput: z.enum(['turn', 'session']).optional(),
+    // False where a turn in a JSON Schema runs without the MCP servers of the host. Absent where it has them. An agent that
+    // says what it takes only once it started may drop it then.
+    structuredOutputMcp: z.literal(false).optional()
 });
 export type ProviderCapabilities = z.infer<typeof ProviderCapabilitiesSchema>;
 

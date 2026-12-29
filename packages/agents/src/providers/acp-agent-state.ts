@@ -161,6 +161,7 @@ export class AcpAgentState {
         this.options = options;
         this.capabilities = { ...options.base, ...options.overrides };
         this.restore();
+        this.refresh();
     }
 
     onChange(listener: () => void): () => void {
@@ -289,7 +290,6 @@ export class AcpAgentState {
         this.commands = storedPart(z.array(z.string()), stored.commands);
         this.checkedAt = storedPart(z.number().nonnegative(), stored.checkedAt);
         this.signInLine = storedPart(z.string().min(1), stored.signIn);
-        this.refresh();
     }
 
     /* What the agent showed it can do, under what the host set itself. */
@@ -301,7 +301,9 @@ export class AcpAgentState {
             ...(commands.includes('compact') ? { compaction: 'prompt' as const } : {}),
             ...(commands.includes('goal') ? { goals: 'command' as const } : {}),
             ...(this.outputSchemas === true ? { structuredOutput: 'turn' as const } : {}),
-            ...(this.outputSchemas === false && this.options.prints === true ? { structuredOutput: 'session' as const } : {})
+            ...(this.outputSchemas === false && this.options.prints === true ? { structuredOutput: 'session' as const } : {}),
+            // From the start, so a host that asks before the agent spoke does not count on servers a run may not have.
+            ...(this.outputSchemas !== true && this.options.prints === true ? { structuredOutputMcp: false as const } : {})
         };
     }
 

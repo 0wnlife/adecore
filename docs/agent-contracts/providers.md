@@ -60,6 +60,7 @@ A catalog holds one provider's models. A newer copy can replace the shipped one,
 | `skills`               | `false` where the backend runs no skills of a CLI, so a composer offers only the host's own. Absent where it does. |
 | `goals`                | How `/goal` reaches the CLI: calls that pause, resume and clear (`native`), the slash command only (`command`), or absent. |
 | `structuredOutput`     | Whether a host can ask for an answer in a JSON Schema: another one for each turn (`turn`), one for the whole process, so another schema starts a new one (`session`), or absent. |
+| `structuredOutputMcp` | `false` where a turn in a JSON Schema runs without the MCP servers of the host. Absent where it has them. An ACP agent with a print mode is certain of it only [once it started](/agents/acp#the-print-mode). |
 
 `install`, a `ProviderInstall`, tells a person how to get a CLI that is not installed, for an install page such as the one in the [providers pane](/agents-react/providers/providers-pane#install-page). It is absent when the host knows no way.
 
