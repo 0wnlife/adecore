@@ -56,11 +56,16 @@ describe('reading what a newer host sent', () => {
     test('keeps a turn whose answer in a schema has a state it does not know', () => {
         const turn = { id: 'turn-1', kind: 'turn', createdAt: 1, turnId: 'turn-1', state: 'done', endedAt: 2, costUsd: 0 };
         const answered = { ...turn, outputSchema: { type: 'object' }, structuredOutput: { state: 'valid', value: { count: 1 } } };
-        const future = { ...answered, structuredOutput: { state: 'partial', value: null } };
+        const partial = { state: 'partial', value: null };
+        const future = { ...answered, structuredOutput: partial };
 
         expect<unknown>(ChatItemSchema.parse(turn)).toEqual(turn);
         expect<unknown>(ChatItemSchema.parse(answered)).toEqual(answered);
-        expect<unknown>(readable(ChatItemSchema, future).data).toEqual(future);
+        expect<unknown>(readable(ChatItemSchema, future).data).toEqual({ ...answered, structuredOutput: { state: 'unknown', raw: partial } });
+
+        for (const structuredOutput of [{ state: 'valid' }, { state: 'invalid', value: 1 }, partial]) {
+            expect(ChatItemSchema.safeParse({ ...answered, structuredOutput }).success).toBe(false);
+        }
     });
 
     test('keeps a turn that failed for a reason it does not know', () => {
@@ -192,14 +197,13 @@ describe('reading what a newer host sent', () => {
 
 describe('the tables that type a tolerant read', () => {
     test('name exactly the open unions and vocabularies these contracts stamp', () => {
-        const unions = { ChatItem: true, ChatEvent: true, ChatPendingRequest: true } satisfies Record<keyof OpenUnions, true>;
+        const unions = { ChatItem: true, ChatEvent: true, ChatPendingRequest: true, ChatStructuredOutput: true } satisfies Record<keyof OpenUnions, true>;
         const words = {
             AgentStatus: true,
             ChatBackgroundTaskKind: true,
             ChatFailureKind: true,
             ChatGoalStatus: true,
             ChatRequestKind: true,
-            ChatStructuredOutputState: true,
             ChatTurnErrorCode: true,
             ChatTurnLimitKind: true,
             RuntimeMode: true,

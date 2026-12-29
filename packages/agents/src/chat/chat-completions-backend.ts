@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import type { ChatOutputSchema, ChatTurnLimit, ModelSelection, RuntimeMode } from '@adecore/agent-contracts';
+import type { ChatOutputSchema, ModelSelection, RuntimeMode } from '@adecore/agent-contracts';
 import { asError } from '@adecore/utils/errors';
 import { z } from 'zod';
 import type { ApprovalDecision, BackendHost, BackendLaunch, ChatBackend, TurnInput } from '../backends/backend.ts';
-import { jsonAnswer, type BackendAnswer } from '../output-schema.ts';
+import { jsonAnswer } from '../output-schema.ts';
 import {
     ApiLimitError,
     ApiTools,
@@ -15,7 +15,8 @@ import {
     readThread,
     writeThread,
     type ApiHostTools,
-    type ToolRounds
+    type ToolRounds,
+    type TurnEnd
 } from './api-chat.ts';
 import { apiEffectiveMode, executeApiTool, type ExecuteApiTool } from './api-tools.ts';
 import { readChatCompletionsStream, type ChatCompletionsReply, type ChatCompletionsTokens } from './chat-completions-stream.ts';
@@ -47,6 +48,8 @@ class SchemaRefusedError extends Error {}
 
 interface IdleTimeout {
     signal: AbortSignal;
+    /** Starts the wait over. */
+    restart(): void;
     /** A stream that passes its chunks on and starts the wait over at each one. */
     watch(): TransformStream<Uint8Array, Uint8Array>;
     stop(): void;
@@ -58,13 +61,18 @@ function idleTimeout(ms: number): IdleTimeout {
     const expire = (): void => controller.abort(new DOMException('The request timed out.', 'TimeoutError'));
     let timer = setTimeout(expire, ms);
 
+    const restart = (): void => {
+        clearTimeout(timer);
+        timer = setTimeout(expire, ms);
+    };
+
     return {
         signal: controller.signal,
+        restart,
         watch: () =>
             new TransformStream({
                 transform(chunk, output) {
-                    clearTimeout(timer);
-                    timer = setTimeout(expire, ms);
+                    restart();
                     output.enqueue(chunk);
                 }
             }),
@@ -266,10 +274,7 @@ export class ChatCompletionsBackend implements ChatBackend {
 
     private async run(input: TurnInput, controller: AbortController): Promise<void> {
         const { name } = this.spec;
-        let failure: string | undefined;
-        let limit: ChatTurnLimit | undefined;
-        let schemaRefused = false;
-        let result: BackendAnswer | undefined;
+        let end: TurnEnd = {};
 
         try {
             this.messages.push({ role: 'user', content: [input.preamble, input.text].filter(Boolean).join('\n\n') });
@@ -292,7 +297,7 @@ export class ChatCompletionsBackend implements ChatBackend {
                 await this.save();
 
                 if (!answer.tool_calls?.length) {
-                    result = input.outputSchema === undefined || refused ? undefined : jsonAnswer(answer.content);
+                    end = input.outputSchema === undefined || refused ? {} : { answer: jsonAnswer(answer.content) };
 
                     return;
                 }
@@ -306,23 +311,25 @@ export class ChatCompletionsBackend implements ChatBackend {
 
             throw new Error(`${name} reached ${rounds} tool rounds. Send another message to continue.`);
         } catch (error) {
-            failure = this.sentenceOf(error) ?? this.spec.words.failed;
-            limit = error instanceof ApiLimitError ? error.limit : undefined;
-            schemaRefused = error instanceof SchemaRefusedError;
+            const failure = this.sentenceOf(error) ?? this.spec.words.failed;
+
+            if (error instanceof ApiLimitError) {
+                end = { failure, cause: { kind: 'limit', limit: error.limit } };
+            } else {
+                end = error instanceof SchemaRefusedError ? { failure, cause: { kind: 'schema-refused' } } : { failure };
+            }
         } finally {
             this.repairPendingTools();
 
             try {
                 await this.save();
             } catch (error) {
-                failure = this.sentenceOf(error) ?? `${name} could not save this conversation.`;
-                // Waiting for a limit to pass does not help a conversation that cannot be kept.
-                limit = undefined;
-                schemaRefused = false;
+                // Without a cause: waiting for a limit to pass does not help a conversation that cannot be kept.
+                end = { failure: this.sentenceOf(error) ?? `${name} could not save this conversation.` };
             }
 
             this.controller = null;
-            endTurn(this.host, controller, { failure, limit, schemaRefused, answer: result });
+            endTurn(this.host, controller, end);
         }
     }
 
@@ -374,7 +381,10 @@ export class ChatCompletionsBackend implements ChatBackend {
         });
 
         if (!response.ok) {
-            if (outputSchema !== undefined && (await untilAborted(() => refusesSchema(response), ended))) {
+            // The status came, so from here only a stop may keep it from the person.
+            idle.restart();
+
+            if (outputSchema !== undefined && (await refusesSchema(response, signal))) {
                 throw new SchemaRefusedError(
                     `${this.spec.name} did not take the JSON Schema for this answer (HTTP ${response.status}). The model may not support one, or not everything this one uses.`
                 );
