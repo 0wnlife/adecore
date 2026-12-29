@@ -88,6 +88,7 @@ const REFUSED_SCHEMA_BODY = JSON.stringify({
         message: "Invalid schema for response_format 'codex_output_schema': 'required' has to list every key in properties.",
         param: 'text.format.schema'
     },
+    headers: { 'x-codex-turn-state': 'opaque' },
     status: 400
 });
 
@@ -303,6 +304,12 @@ export function fakeCodexWith(options: FakeCodexOptions): FakeCli {
             completed(user);
 
             if (leavesPropertyOut(params.outputSchema)) {
+                notify('error', {
+                    threadId,
+                    turnId,
+                    willRetry: false,
+                    error: { message: REFUSED_SCHEMA_BODY, codexErrorInfo: 'other', additionalDetails: null }
+                });
                 turnCompleted('failed', REFUSED_SCHEMA_BODY, 'other');
 
                 return;

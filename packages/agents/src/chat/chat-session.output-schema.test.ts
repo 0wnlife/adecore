@@ -578,6 +578,11 @@ test('a schema the API refuses fails the turn on Codex with a code of its own, a
     // The API wants every property in `required`, which JSON Schema does not.
     session.send('answer: {}', { outputSchema: { ...COUNT, required: [] } });
     expect(await settled(session, watch)).toMatchObject({ state: 'error', errorCode: 'output-schema-refused' });
+    // The error came before the failed turn as well, and the API's body around the message never reaches the thread.
+    expect(session.thread.list().flatMap((item) => (item.kind === 'note' ? [item.text] : []))).toEqual([
+        "Invalid schema for response_format 'codex_output_schema': 'required' has to list every key in properties."
+    ]);
+    expect(JSON.stringify(session.thread.list())).not.toContain('x-codex-turn-state');
 
     session.send('answer: {"count":7}', { outputSchema: COUNT });
     expect(await settled(session, watch)).toMatchObject({ state: 'done', structuredOutput: { state: 'valid' } });
