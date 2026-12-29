@@ -24,7 +24,7 @@ const MAX_NESTED_CHECKS = 4096;
 // An answer stays on its turn, which the host writes to disk and sends to every client that has the chat open.
 const MAX_ANSWER_BYTES = 1024 * 1024;
 const MAX_ERRORS = 20;
-const MAX_ERROR_LENGTH = 500;
+export const MAX_ERROR_LENGTH = 500;
 
 const TYPES = ['object', 'array', 'string', 'number', 'integer', 'boolean', 'null'] as const;
 type JsonType = (typeof TYPES)[number];

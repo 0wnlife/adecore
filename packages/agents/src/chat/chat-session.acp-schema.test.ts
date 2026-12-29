@@ -64,6 +64,16 @@ test('what an agent says of a wrong answer is kept short on the turn, however lo
     await session.dispose();
 });
 
+test('what Grok says of a schema it cannot use is kept short in the chat, however long it is', async () => {
+    const { session, ask } = acpChat(createGrokProvider({}), { outputSchemas: 'grok', metaVersion: '1.0.45' });
+    const said = `invalid output schema: ${'x'.repeat(100_000)}`;
+
+    expect(await ask(`no answer: ${said}`, COUNT)).toMatchObject({ state: 'error', errorCode: 'output-schema-refused' });
+    const notes = session.thread.list().flatMap((item) => (item.kind === 'note' ? [item.text] : []));
+    expect(notes).toEqual([said.slice(0, 500)]);
+    await session.dispose();
+});
+
 test('an ACP agent that takes none is refused before its prompt goes out', async () => {
     const cases: Array<[ChatProvider, FakeAcpOptions]> = [
         [createGrokProvider({}), { metaVersion: '1.0.44' }],
