@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import type { ChatStructuredOutput } from '@adecore/agent-contracts';
 import { z } from 'zod';
 import { checkOutput, jsonAnswer, outputSchemaProblem, readOutputSchema, structuredOutputOf } from './output-schema.ts';
 
@@ -300,13 +301,13 @@ describe('an answer held to its schema', () => {
 
         expect(structuredOutputOf(object({}), { errors: [said], value: 1 })).toEqual({ state: 'invalid', errors: ['x'.repeat(499)], value: 1 });
         expect(errorsOf({ additionalProperties: false }, { [name]: 1 })).toEqual([`/at/${name.slice(0, -2)}`]);
-        expect(errorsOf({ propertyNames: false }, { [said]: 1 })[0]!.isWellFormed()).toBe(true);
+        expect(errorsOf({ propertyNames: false }, { [said]: 1 })[0]).not.toMatch(/[\uD800-\uDBFF]$/);
     });
 
     test('keeps no number that JSON would write as null, whatever the schema says of it', () => {
         for (const text of ['{"at":1e999}', '{"at":[{"deep":-1e999}]}']) {
             const answer = jsonAnswer(text);
-            const invalid = { state: 'invalid', errors: ['/: holds a number that is not finite'] } as const;
+            const invalid: ChatStructuredOutput = { state: 'invalid', errors: ['/: holds a number that is not finite'] };
 
             expect(structuredOutputOf(object({ at: { type: ['number', 'array'] } }), answer)).toEqual(invalid);
             expect(structuredOutputOf(object({}), answer)).toEqual(invalid);
