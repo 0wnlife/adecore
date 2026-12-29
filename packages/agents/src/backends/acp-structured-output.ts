@@ -1,6 +1,6 @@
 import type { ChatOutputSchema } from '@adecore/agent-contracts';
 import { isRecord } from '@adecore/utils/record';
-import { type BackendAnswer, MAX_ERROR_LENGTH } from '../output-schema.ts';
+import { type BackendAnswer, clipped } from '../output-schema.ts';
 import { atLeast } from './version.ts';
 
 /*
@@ -68,7 +68,7 @@ export const GROK_SCHEMAS: AcpOwnSchemas = {
 
             if (typeof error === 'string') {
                 // The session bounds the errors of an answer, but not what a turn failed on, and this text can quote the schema.
-                return GROK_BAD_SCHEMA.test(error) ? { refused: error.slice(0, MAX_ERROR_LENGTH) } : { errors: [error] };
+                return GROK_BAD_SCHEMA.test(error) ? { refused: clipped(error) } : { errors: [error] };
             }
 
             return answered(meta.structuredOutput) ? { value: meta.structuredOutput } : null;

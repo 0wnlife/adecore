@@ -25,7 +25,7 @@ const MAX_NESTED_CHECKS = 4096;
 // An answer stays on its turn, which the host writes to disk and sends to every client that has the chat open.
 const MAX_ANSWER_BYTES = 1024 * 1024;
 const MAX_ERRORS = 20;
-export const MAX_ERROR_LENGTH = 500;
+const MAX_ERROR_LENGTH = 500;
 
 const TYPES = ['object', 'array', 'string', 'number', 'integer', 'boolean', 'null'] as const;
 type JsonType = (typeof TYPES)[number];
@@ -281,7 +281,7 @@ function typeOf(value: unknown): string {
 }
 
 /* As much of a text as an error holds, without half a character at its end. Of a megabyte only the start is looked at. */
-function clipped(text: string): string {
+export function clipped(text: string): string {
     return clipText(text.slice(0, MAX_ERROR_LENGTH * 2), MAX_ERROR_LENGTH);
 }
 
