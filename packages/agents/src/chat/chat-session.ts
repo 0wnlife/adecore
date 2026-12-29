@@ -736,7 +736,7 @@ export class ChatSession {
         const turnId = newId('turn');
 
         // Behind whatever still waits (a CLI that crashed leaves its queue), so everything goes out in the order it was sent.
-        if (this.busy || this.queue.length > 0 || this.holdsMessages(extras) || this.relocating) {
+        if (this.busy || this.queue.length > 0 || this.holdsTurn(extras.outputSchema) || this.relocating) {
             if (this.busy && this.info.queuePaused) {
                 this.sendAfterStop = true;
             }
@@ -1209,12 +1209,12 @@ export class ChatSession {
             return;
         }
 
-        if (this.holdsMessages(next)) {
+        if (this.holdsTurn(next.outputSchema)) {
             this.sendAfterReplacement = explicit;
             const id = `settings-wait-${this.generation}`;
             const known = this.thread.get(id);
             const work = this.heldBy();
-            const text = this.conversationLost ? LOST_CONVERSATION_WAIT : messageWaitNote(work.until, this.pickedChanges(next));
+            const text = this.conversationLost ? LOST_CONVERSATION_WAIT : messageWaitNote(work.until, this.pickedChanges(this.movesSchema(next.outputSchema)));
 
             // Written again when other work or another change holds the message, so the note names what it waits for now.
             if (known?.kind !== 'note' || known.text !== text || known.stops !== work.task) {
@@ -1307,7 +1307,7 @@ export class ChatSession {
             throw new ChatError('chat-unsupported', `${this.options.provider.name} cannot compact its context`);
         }
 
-        if (this.holdsMessages({})) {
+        if (this.holdsTurn(undefined)) {
             throw new ChatError('chat-busy', 'The current work and open requests must finish before the changes to this chat can apply');
         }
 
@@ -1892,7 +1892,7 @@ export class ChatSession {
     }): string | null {
         const outputSchema = wake.work === 'continued' ? this.owedSchema() : undefined;
 
-        if (this.frozen || this.relocating || this.thread.info.activeTurnId !== null || this.holdsMessages({ outputSchema })) {
+        if (this.frozen || this.relocating || this.thread.info.activeTurnId !== null || this.holdsTurn(outputSchema)) {
             return null;
         }
 
@@ -3259,11 +3259,11 @@ export class ChatSession {
 
     /* A change the next answer has to run on: what a person picked, or a process that has to go. */
     private changedByPick(): boolean {
-        return this.replaceProcess || this.pickedChanges().length > 0;
+        return this.replaceProcess || this.pickedChanges(this.openTurnMovesSchema()).length > 0;
     }
 
-    /* What a person picked since the launch, in the words a note names it by. */
-    private pickedChanges(message?: { outputSchema?: ChatOutputSchema }): string[] {
+    /* What a person picked since the launch, in the words a note names it by; `schemaMoves` for the turn it is asked about. */
+    private pickedChanges(schemaMoves: boolean): string[] {
         const { selection, runtimeMode, account, cwd } = this.info;
         const changes: string[] = [];
 
@@ -3283,7 +3283,7 @@ export class ChatSession {
             changes.push('the working folder');
         }
 
-        if (this.movesSchema(message)) {
+        if (schemaMoves) {
             changes.push('the answer format');
         }
 
@@ -3291,17 +3291,17 @@ export class ChatSession {
     }
 
     /*
-     * Whether a message, or without one the open turn, answers in another schema than the process does, for a CLI that
-     * takes one only at its start.
+     * Whether a turn that answers in `asked`, undefined for one in text, needs another process than there is, for a CLI
+     * that takes a schema only at its start.
      */
-    private movesSchema(message?: { outputSchema?: ChatOutputSchema }): boolean {
-        if (this.backend === null || this.options.provider.capabilities.structuredOutput !== 'session') {
-            return false;
-        }
+    private movesSchema(asked: ChatOutputSchema | undefined): boolean {
+        return this.backend !== null && this.options.provider.capabilities.structuredOutput === 'session' && schemaKey(asked) !== this.launchedSchema;
+    }
 
-        const asked = message ?? this.openedTurn;
+    private openTurnMovesSchema(): boolean {
+        const turn = this.openedTurn;
 
-        return asked !== undefined && schemaKey(asked.outputSchema) !== this.launchedSchema;
+        return turn !== undefined && this.movesSchema(turn.outputSchema);
     }
 
     /* A change in what the host hands the process, which nobody picked and the next answer can do without. */
@@ -3358,13 +3358,16 @@ export class ChatSession {
 
     /*
      * Whether messages wait for the new process, as they do behind a held Codex send. A change of the host alone
-     * holds none: they go to the process there is, which is replaced once it is free. With `message`, whether that one
-     * waits, which it also does for a schema of its own that the process was not started with.
+     * holds none: they go to the process there is, which is replaced once it is free. For one that joins the running turn;
+     * one that opens a turn asks `holdsTurn`.
      */
-    private holdsMessages(message?: { outputSchema?: ChatOutputSchema }): boolean {
-        const waitsForSchema = message !== undefined && this.movesSchema(message) && (this.info.activeTurnId !== null || this.processWorks());
+    private holdsMessages(): boolean {
+        return this.lostSend !== null || (this.changedByPick() && this.replacementWaits());
+    }
 
-        return this.lostSend !== null || waitsForSchema || (this.changedByPick() && this.replacementWaits());
+    /* Whether a turn that answers in `asked`, undefined for one in text, has to wait: also for a process with its schema. */
+    private holdsTurn(asked: ChatOutputSchema | undefined): boolean {
+        return this.holdsMessages() || (this.movesSchema(asked) && (this.info.activeTurnId !== null || this.processWorks()));
     }
 
     /* The work a held message waits for, a command a person can stop first, and that command's task. */
@@ -3400,12 +3403,13 @@ export class ChatSession {
         }
 
         const paused = this.info.queuePaused === true && !this.sendAfterReplacement;
-        const held = this.queue.length > 0 && this.info.activeTurnId === null && !paused && this.holdsMessages(this.queue[0]);
+        const next = this.queue.at(0);
+        const held = next !== undefined && this.info.activeTurnId === null && !paused && this.holdsTurn(next.outputSchema);
         const task = held ? this.heldBy().task : undefined;
-        const next = held ? (task === undefined ? {} : { task }) : undefined;
+        const queueHeld = held ? (task === undefined ? {} : { task }) : undefined;
 
-        if (JSON.stringify(next) !== JSON.stringify(this.info.queueHeld)) {
-            this.emit([this.thread.patchInfo({ queueHeld: next })]);
+        if (JSON.stringify(queueHeld) !== JSON.stringify(this.info.queueHeld)) {
+            this.emit([this.thread.patchInfo({ queueHeld })]);
         }
     }
 
@@ -3421,7 +3425,7 @@ export class ChatSession {
             !this.replaceProcess &&
             this.info.account === this.launchedAccount &&
             this.info.cwd === this.launchedCwd &&
-            !this.movesSchema() &&
+            !this.openTurnMovesSchema() &&
             this.launchedAsHostAsks()
         );
     }
@@ -4130,14 +4134,15 @@ export class ChatSession {
 
     /*
      * A turn the chat did not open can answer in a schema too: the one its backend `asked` it in, or that of the process,
-     * such as for a turn about background work.
+     * such as for a turn about background work. Only the first goes on with work a person asked for in it, so only that
+     * turn owes the schema from here.
      */
     private noteSchema(turnId: string, asked: ChatOutputSchema | undefined): void {
         const turn = this.thread.get(turnId);
         const outputSchema = asked ?? (this.launchedSchema === null ? undefined : (JSON.parse(this.launchedSchema) as ChatOutputSchema));
 
         if (outputSchema !== undefined && turn?.kind === 'turn') {
-            this.emit([this.thread.upsert({ ...turn, outputSchema })]);
+            this.emit([this.thread.upsert({ ...turn, outputSchema }), ...(asked === undefined ? [] : [this.thread.patchInfo({ schemaTurnId: turnId })])]);
         }
     }
 
