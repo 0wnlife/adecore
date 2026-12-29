@@ -30,6 +30,52 @@ Claude Code reads a steer only once its running tool call returned. When a perso
 
 Clients get deltas joined into fewer events. The host's thread always holds the whole text. `chat.status` goes to every client with the chat's info and a summary of open requests. A turn is `running`, `done`, `aborted` or `error`. `info.running` only says whether the process lives. An idle chat can still run a background shell or subagent.
 
+## Structured output
+
+A host can ask for the answer of a turn as data. Pass a JSON Schema as `outputSchema` with a send on the core or the session, and read `structuredOutput` on the turn once it ended:
+
+```ts
+import type { ChatCore } from '@adecore/agents/chat';
+
+async function askVerdict(chats: ChatCore, chatId: string): Promise<string> {
+    const { turnId } = await chats.send(chatId, 'Is this change safe to merge?', {
+        outputSchema: {
+            type: 'object',
+            properties: { verdict: { enum: ['accept', 'reject'] }, reason: { type: 'string' } },
+            required: ['verdict', 'reason'],
+            additionalProperties: false
+        }
+    });
+
+    return turnId;
+}
+```
+
+| `structuredOutput.state` | Means |
+| --- | --- |
+| `valid` | `value` is the answer, and the host checked it against the schema itself |
+| `invalid` | There was an answer that breaks the schema: `errors` says where, and `value` holds it when the CLI gave one |
+| `missing` | The turn ended without an answer in the schema |
+
+All three belong to a turn that is `done`. A turn that failed or was stopped has no `structuredOutput`. A turn the agent opened that the next message closes before it answered is `done` and `missing`. Nothing asks the agent again by itself: a host that wants another try sends another message with the schema.
+
+The option is the host's. `chat.send` on the wire does not take it, but clients do see the schema and the result on the turn. [`capabilities.structuredOutput`](/agent-contracts/providers#providers) says whether a CLI takes a schema, for each turn or for its whole process. Without that capability the send is refused with `chat-unsupported`, before anything starts.
+
+The schema goes with the work it was sent for:
+
+- A message with a schema gets a turn of its own. It waits in the queue, with its schema, also when it was sent as a steer. A plain message can still steer into a turn that has one.
+- A turn that goes on with the work of the one before it (a finished task, a message from another chat, a limit that lifted) answers in the same schema. So the turn that hands out the work can be `missing` and a later one `valid`. The next message a person or the host sends without a schema drops it.
+- A turn resumed after a restart keeps its schema.
+- Where the capability is `session`, another schema, or none after one, starts a new process that resumes the conversation. The message waits while background work of the old process still runs. A turn the CLI opens by itself in that process has its schema too.
+
+`outputSchemaProblem(schema)` says why a schema cannot be used, or returns `null`. A send with such a schema fails with `output-schema-invalid` and that reason. A host that stores schemas checks them with it when they come in. A schema may come from someone you do not trust, so the check generates no code, runs no regular expression and gives up on an answer that takes too much work, which is then `invalid`. These are the limits:
+
+- The root has `"type": "object"`, and the whole schema is at most 16 KiB of JSON and 32 levels deep.
+- It takes `type`, `enum`, `const`, `properties`, `required`, `additionalProperties`, `propertyNames`, `items`, `prefixItems`, `anyOf`, `oneOf`, `allOf`, `not`, `$defs`, `definitions`, a `$ref` inside the schema, and the limits on numbers, lengths and counts.
+- Every other keyword that would constrain the answer is refused, such as `pattern`, `patternProperties`, `if` and a `$ref` to another document. `format` is allowed but not checked, as in JSON Schema 2020-12.
+
+A CLI or its model can be stricter than this about a schema. The turn then fails with the CLI's message.
+
 ## Approvals and questions
 
 A pending approval or question is an item with a `requestId`. `chat.approve` answers with `allow`, `allow-always` or `deny`, plus an optional reason. `allow-always` grants the rule the CLI proposed, nothing wider. `chat.answer` answers a question by question id. `chat.dismiss` leaves an `async` question by item id. A request already settled elsewhere fails with `request-not-found`.

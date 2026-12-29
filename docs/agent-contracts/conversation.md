@@ -64,6 +64,7 @@ The parts of an item have their own types:
 - A subagent's `status` is a `ChatSubagentStatus` (`ChatSubagentStatusSchema`): `running`, `done` or `failed`. Its `usage` is a `ChatSubagentUsage` (`ChatSubagentUsageSchema`): total tokens, tool uses and duration.
 - An approval's `decision` is a `ChatApprovalDecision` (`ChatApprovalDecisionSchema`): `pending`, `allow`, `allow-always`, `deny` or `cancelled`.
 - A question item holds `ChatQuestion`s (`ChatQuestionSchema`): an `id`, a `header`, the `question`, its `choices` and whether more than one may be picked.
+- A turn a host asked for [structured output](/agents/chats#structured-output) has the JSON Schema in `outputSchema`, a `ChatOutputSchema` (`ChatOutputSchemaSchema`). Once it is `done`, `structuredOutput` is what came of it, a `ChatStructuredOutput` (`ChatStructuredOutputSchema`): `state` (`valid`, `invalid` or `missing`), the `value` and the `errors`. A queued message that still waits for its turn carries its `outputSchema` as well.
 - A turn's `limit` is a `ChatTurnLimit` (`ChatTurnLimitSchema`), see [Limits](#limits).
 - A note about a message that waits may name in `stops` the background task it waits for. Offer to stop it (`chat.stopTask`) while `background` still lists that task.
 - A note may carry the `message` another chat sent this one, a `ChatNoteMessage` (`ChatNoteMessageSchema`) with who sent it, their title and the text.

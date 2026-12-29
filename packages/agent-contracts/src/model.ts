@@ -134,7 +134,10 @@ export const ProviderCapabilitiesSchema = z.object({
     fork: z.boolean().optional(),
     // False where the backend runs no skill of a CLI, so a composer offers none; the host's own skills go along as
     // text and stay. Absent where it can, which is also what a host from before this field reports.
-    skills: z.boolean().optional()
+    skills: z.boolean().optional(),
+    // Whether a turn can answer in a JSON Schema, and what another schema costs: nothing (`turn`), or a new process of the
+    // CLI on the same conversation (`session`). Absent where it cannot.
+    structuredOutput: z.enum(['turn', 'session']).optional()
 });
 export type ProviderCapabilities = z.infer<typeof ProviderCapabilitiesSchema>;
 

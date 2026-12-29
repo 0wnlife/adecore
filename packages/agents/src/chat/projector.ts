@@ -14,6 +14,7 @@ import { clipText } from '@adecore/agent-contracts/text';
 import { isRecord } from '@adecore/utils/record';
 import type { BackendEvent, UnavailableMcpServer } from '../backends/backend.ts';
 import { str } from '../fields.ts';
+import { structuredOutputOf, type BackendAnswer } from '../output-schema.ts';
 import { estimateContextBreakdown } from './context-breakdown.ts';
 import { refreshStatus, type ChatThread } from './thread.ts';
 
@@ -625,7 +626,7 @@ export class ThreadProjector {
                     events.push(this.note('error', event.error));
                 }
 
-                this.finishTurn(event.state, event.costUsd, events, event.native, event.limit);
+                this.finishTurn(event.state, event.costUsd, events, event.native, event.limit, event.answer);
 
                 break;
             case 'failed':
@@ -1366,7 +1367,8 @@ export class ThreadProjector {
         costUsd: number,
         events: ChatEvent[],
         native: { turnId?: string; lastUuid?: string } | undefined,
-        limit: ChatTurnLimit | undefined
+        limit: ChatTurnLimit | undefined,
+        answer: BackendAnswer | undefined
     ): void {
         // A turn that ended on its own finished its thought; every other end leaves the thought cut off.
         if (state === 'done') {
@@ -1374,7 +1376,7 @@ export class ThreadProjector {
         }
 
         this.settleOpenItems(events, false, state === 'aborted');
-        this.closeTurn(state, costUsd, events, native, limit);
+        this.closeTurn(state, costUsd, events, native, limit, answer);
         const { usage, activeTurnId } = this.thread.info;
 
         events.push(
@@ -1420,7 +1422,8 @@ export class ThreadProjector {
         costUsd: number,
         events: ChatEvent[],
         native?: { turnId?: string; lastUuid?: string },
-        limit?: ChatTurnLimit
+        limit?: ChatTurnLimit,
+        answer?: BackendAnswer
     ): void {
         const turnId = this.thread.info.activeTurnId;
         const turn = turnId ? this.thread.get(turnId) : undefined;
@@ -1439,7 +1442,8 @@ export class ThreadProjector {
                 endedAt: this.now(),
                 costUsd: Math.max(0, costUsd - costBefore),
                 ...(native === undefined ? {} : { native }),
-                ...(limit === undefined || state !== 'error' ? {} : { limit })
+                ...(limit === undefined || state !== 'error' ? {} : { limit }),
+                ...(turn.outputSchema === undefined || state !== 'done' ? {} : { structuredOutput: structuredOutputOf(turn.outputSchema, answer) })
             })
         );
     }
