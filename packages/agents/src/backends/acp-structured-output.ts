@@ -49,6 +49,27 @@ export interface AcpOwnSchemas {
     since: string;
 }
 
+// How Grok names a schema its validator cannot compile, in the place where it says why an answer broke one.
+const GROK_BAD_SCHEMA = /^invalid output schema\b/i;
+
+/* Grok's `_meta` (xai-org/grok-build). It does not announce it, and 1.0.45 is the oldest source that was read. */
+export const GROK_SCHEMAS: AcpOwnSchemas = {
+    route: {
+        fields: (schema) => ({ _meta: { outputSchema: schema } }),
+        read: (end) => {
+            const meta = isRecord(end) && isRecord(end._meta) ? end._meta : {};
+            const error = meta.structuredOutputError;
+
+            if (typeof error === 'string') {
+                return GROK_BAD_SCHEMA.test(error) ? { refused: error } : { errors: [error] };
+            }
+
+            return meta.structuredOutput === undefined ? null : { value: meta.structuredOutput };
+        }
+    },
+    since: '1.0.45'
+};
+
 const INVALID_PARAMS = -32602;
 
 /* Whether an error on a prompt with a schema is about that schema. Any other prompt it does not take gets the same code, so its text decides. */

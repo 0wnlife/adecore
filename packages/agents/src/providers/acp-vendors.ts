@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import type { ProviderInstall } from '@adecore/agent-contracts';
 import { olderThan, type AcpClientInfo } from '../backends/acp-backend.ts';
 import type { AcpModeMap } from '../backends/acp-protocol.ts';
+import { GROK_SCHEMAS } from '../backends/acp-structured-output.ts';
 import { copilotMcpAllowArgs, copilotMcpArgs } from '../backends/cli-mcp.ts';
 import type { SpawnChatProcess } from '../chat-process.ts';
 import { Listeners } from '../listeners.ts';
@@ -112,6 +113,7 @@ const GROK_SPEC: VendorSpec = {
     capabilities: { terminal: true, hooks: true, steer: true },
     steer: 'interject',
     repliesEndOnQuiet: true,
+    outputSchemas: GROK_SCHEMAS,
     resumeCommand: 'grok {flags} --resume {id}',
     home: { env: 'GROK_HOME', fallback: '.grok', loginEnv: ['XAI_API_KEY'], loginCommand: 'grok login' },
     install: {

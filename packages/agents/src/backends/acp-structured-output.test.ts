@@ -4,6 +4,7 @@ import { run, SPEC, turn, type Frame } from '../testing/acp-backend.fixture.test
 import { fakeAcpV2With } from '../testing/fake-acp-v2.ts';
 import type { FakeAcpOptions } from '../testing/fake-acp.ts';
 import type { AcpAgentSpec } from './acp-backend.ts';
+import { GROK_SCHEMAS } from './acp-structured-output.ts';
 
 const COUNT: ChatOutputSchema = { type: 'object', properties: { count: { type: 'integer' } }, required: ['count'] };
 
@@ -98,10 +99,50 @@ test('a turn of version 2 that fails over its schema after the prompt was taken 
     ]);
 });
 
+const GROK: AcpAgentSpec = { ...SPEC, kind: 'grok', outputSchemas: GROK_SCHEMAS };
+const grok = (options: FakeAcpOptions = {}) => run({ outputSchemas: 'grok', metaVersion: '1.0.45', ...options }, {}, GROK);
+
+describe('Grok', () => {
+    test('gets the schema in `_meta`, and its answer or its reason for none comes from there', async () => {
+        const { ends, prompts: sent } = await turns(
+            [
+                { text: 'answer: {"count":7}', schema: COUNT },
+                { text: 'no answer: "count" is a required property', schema: COUNT },
+                { text: 'no answer: invalid output schema: unknown type', schema: COUNT },
+                { text: 'hello', schema: COUNT },
+                { text: 'answer: {"count":8}' }
+            ],
+            grok()
+        );
+
+        expect(sent.map((params) => params._meta)).toEqual([...Array.from({ length: 4 }, () => ({ outputSchema: COUNT })), undefined]);
+        expect(sent.every((params) => !('responseFormat' in params))).toBe(true);
+        expect(ends.map(({ state, answer, schemaRefused }) => ({ state, answer, schemaRefused }))).toEqual([
+            { state: 'done', answer: { value: { count: 7 } }, schemaRefused: undefined },
+            { state: 'done', answer: { errors: ['"count" is a required property'] }, schemaRefused: undefined },
+            { state: 'error', answer: undefined, schemaRefused: true },
+            { state: 'done', answer: undefined, schemaRefused: undefined },
+            { state: 'done', answer: undefined, schemaRefused: undefined }
+        ]);
+    });
+
+    test('uses the field of the protocol once it announces that one', async () => {
+        const { ends, prompts: sent } = await turns([{ text: 'answer: {"count":7}', schema: COUNT }], grok({ outputSchemas: 'announced' }));
+
+        expect(sent[0]).toMatchObject({ responseFormat: { type: 'jsonSchema' } });
+        expect(sent[0]).not.toHaveProperty('_meta');
+        expect(ends[0]).toMatchObject({ answer: { value: { count: 7 } } });
+    });
+});
+
 test('an agent that takes no schema says so in its handshake, and a turn with one never reaches it', async () => {
     const cases: Array<[FakeAcpOptions, AcpAgentSpec, boolean]> = [
         [{ outputSchemas: 'announced' }, SPEC, true],
-        [{}, SPEC, false]
+        [{}, SPEC, false],
+        [{ metaVersion: '1.0.45' }, GROK, true],
+        [{ version: '1.2.0' }, GROK, true],
+        [{ metaVersion: '1.0.44' }, GROK, false],
+        [{ metaVersion: '' }, GROK, false]
     ];
 
     for (const [options, spec, takes] of cases) {
