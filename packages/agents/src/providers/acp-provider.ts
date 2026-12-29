@@ -144,6 +144,7 @@ export function createAcpProvider(spec: AcpProviderSpec): ChatProvider {
         name: spec.name,
         catalog: spec.catalog,
         capabilities: state.capabilities,
+        structuredOutputKnown: () => state.outputSchemasKnown,
         onChange: (listener) => state.onChange(listener),
         command: [spec.command, ...(spec.args ?? [])],
         resumeCommand: spec.resumeCommand ?? '',
@@ -201,6 +202,10 @@ export function createAcpProvider(spec: AcpProviderSpec): ChatProvider {
             onModelEffort: (model, level) => {
                 state.modelEffort(model, level);
                 spec.onModelEffort?.(model, level);
+            },
+            onOutputSchemas: (takes) => {
+                state.outputSchemasTold(takes);
+                spec.onOutputSchemas?.(takes);
             },
             onContextReport: () => {
                 state.contextReported();

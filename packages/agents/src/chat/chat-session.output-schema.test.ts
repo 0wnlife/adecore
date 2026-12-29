@@ -2,7 +2,6 @@ import { describe, expect, test } from 'bun:test';
 import type { ChatEvent, ChatInfo, ChatItem, ChatOutputSchema, ChatTurnItem } from '@adecore/agent-contracts';
 import type { BackendEvent, BackendHost, BackendLaunch, TurnInput } from '../backends/backend.ts';
 import { ClaudeBackend } from '../backends/claude-backend.ts';
-import { createGrokProvider } from '../providers/acp-vendors.ts';
 import { ModelCatalog } from '../providers/catalog.ts';
 import type { ChatProvider } from '../providers/provider.ts';
 import { fakeClaude } from '../testing/fake-claude.ts';
@@ -185,7 +184,8 @@ describe('a turn the agent opened, which the next message closes', () => {
 
 describe('a schema that is refused', () => {
     test('on a CLI that takes none, before anything starts', () => {
-        const run = chat(createGrokProvider({}));
+        const { structuredOutput: _none, ...capabilities } = codexProvider.capabilities;
+        const run = chat({ ...codexProvider, capabilities });
 
         expect(() => run.session.send('count', { outputSchema: COUNT })).toThrow(expect.objectContaining({ code: 'output-schema-unsupported' }));
         expect(run.started).toHaveLength(0);

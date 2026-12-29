@@ -148,6 +148,8 @@ export class AcpAgentState {
     private reportsContext = false;
     // The slash commands the last session listed; null until one did.
     private commands: string[] | null = null;
+    // Whether a prompt may carry a JSON Schema, as the last process said; null until one did, also after a restart of the host.
+    private outputSchemas: boolean | null = null;
     // When a session last reported the agent's models, on the host's clock; null until one did.
     private checkedAt: number | null = null;
     // The sign-in line of the last process that listed its sign-ins; null until one listed a sign-in a terminal runs.
@@ -248,6 +250,20 @@ export class AcpAgentState {
         this.settle(this.refresh());
     }
 
+    /* Whether a process said if it takes a schema with a prompt. */
+    get outputSchemasKnown(): boolean {
+        return this.outputSchemas !== null;
+    }
+
+    outputSchemasTold(takes: boolean): void {
+        this.outputSchemas = takes;
+
+        // Nothing is saved: an agent updated while the host was down may answer otherwise.
+        if (this.refresh()) {
+            this.listeners.notify();
+        }
+    }
+
     private restore(): void {
         let stored: unknown;
 
@@ -281,7 +297,8 @@ export class AcpAgentState {
         return {
             ...(this.reportsContext ? { reportsContextWindow: true } : {}),
             ...(commands.includes('compact') ? { compaction: 'prompt' as const } : {}),
-            ...(commands.includes('goal') ? { goals: 'command' as const } : {})
+            ...(commands.includes('goal') ? { goals: 'command' as const } : {}),
+            ...(this.outputSchemas === true ? { structuredOutput: 'turn' as const } : {})
         };
     }
 

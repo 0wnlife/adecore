@@ -54,6 +54,8 @@ Put it in the `ProviderRegistry` beside the others. A `kind` is any name the hos
 | `directToolsMeta(serverNames)` | The `_meta` of a session request that has the agent offer its model every tool of these servers directly, asked for the servers with `directTools`. agy 1.5.26 and newer reads `antigravity.eagerMcpServers`. |
 | `daemonFlag` | The key of a command's input that marks one the agent runs on past its turn. See [Turns the agent opens](#turns-the-agent-opens). |
 | `minVersion` | The oldest `x.y.z` the agent may name in `initialize.agentInfo.version`, with the `updateHint` an older one fails the start with. A version that is not `x.y.z` passes. |
+| `outputSchemas` | The agent's own way to take a JSON Schema, for one that announces none, with the oldest version that has it. See [Structured output](#structured-output). |
+| `onOutputSchemas(takes)` | Whether a prompt may carry a JSON Schema, each time the agent starts. |
 | `onContextReport()` | Called once per process, at the first `usage_update` that names the context window. |
 | `capabilities` | Overrides on top of the ACP defaults and what the agent showed (see [Capabilities](#capabilities)). |
 | `resumeCommand`, `home`, `detect`, `oneShotArgs`, `oneShotApart`, `oneShotEnv`, `oneShotStdinArgs`, `firstPromptArgs`, `enabled`, `ignoresProjectConfig` | As on any `ChatProvider`. Without `firstPromptArgs` the agent is chat only. Without `detect` the host runs `--version`. |
@@ -209,10 +211,25 @@ ACP cannot say who is signed in, so the provider's account check opens a session
 
 A reading carries no email or plan.
 
+## Structured output
+
+A turn with an [`outputSchema`](/agents/chats#structured-output) needs a field for the schema on the prompt and a place for the answer. No released version of the protocol has either. The backend knows two ways, and looks for them in this order once the agent answered `initialize`:
+
+| Way | When | On the prompt | The answer |
+| --- | --- | --- | --- |
+| The protocol's proposal | The agent lists `jsonSchema` under `responseFormat` in its prompt capabilities, over either version | `responseFormat: { type: 'jsonSchema', schema }` | `output` beside the `stopReason` |
+| The agent's own, `outputSchemas` in its spec | The agent is new enough and speaks version 1 | What the spec says | What the spec says |
+
+The first is [a proposal](https://github.com/agentclientprotocol/agent-client-protocol/pull/3114) that is not accepted, so its names may still change. No agent is known to follow it yet.
+
+Any other agent takes no schema. An agent ignores a field it does not know without a word, so nothing is sent on a guess: an agent that announces nothing, one older than its spec asks and one that names no version are all refused. The backend does not ask for JSON in the prompt instead.
+
+An agent says what it takes only when a process of it starts. Until the first one did, `structuredOutputKnown()` is `false`, and a message with a schema starts the agent to find out. After that `capabilities.structuredOutput` is `turn` or absent, and `onOutputSchemas(takes)` tells the host with each start. Nothing of this is kept in `catalogStore`, since an updated agent may answer otherwise.
+
+A prompt refused with `-32602` (invalid params) ends the turn with `output-schema-refused` when the message of that error is about the schema, and as any failed turn when it is not. A message that steers the turn with `steer: 'prompt'` carries the schema too.
+
 ## What it leaves out
 
 Plan limits, file system and terminal client capabilities, MCP servers over stdio, `elicitation/create`, notices and compaction updates. `compaction` is `none` unless the agent lists a `compact` command.
 
-There is no [structured output](/agents/chats#structured-output) either. No released version of the protocol has a field for a schema or a capability an agent could announce it with, so `structuredOutput` is absent and a message with an `outputSchema` is refused with `output-schema-unsupported`. The host does not ask for JSON in the prompt instead.
-
-`@adecore/agents/testing` has `fakeAcpWith`, an agent for backend tests that can require a login (`authMethod`) or refuse one where no browser opens (`noBrowser`), support `session/close` (`closeSession`) or `session/delete` (`deleteSession`), report `usage` per prompt (`turnUsage`), name a version in `initialize` (`version`), name context windows (`contextWindows`), list slash commands (`commands`) or take MCP servers over HTTP or SSE (`mcp`). A prompt `mcp: <server> <tool>` asks permission for a tool of that server as Antigravity marks it, and `use_tool: <server>__<tool>` as Grok does. A prompt `continued` sends one message that goes on under its `messageId` after a thought.
+`@adecore/agents/testing` has `fakeAcpWith`, an agent for backend tests that can require a login (`authMethod`) or refuse one where no browser opens (`noBrowser`), support `session/close` (`closeSession`) or `session/delete` (`deleteSession`), report `usage` per prompt (`turnUsage`), name a version in `initialize` (`version`), take a JSON Schema with a prompt (`outputSchemas`), name context windows (`contextWindows`), list slash commands (`commands`) or take MCP servers over HTTP or SSE (`mcp`). A prompt `mcp: <server> <tool>` asks permission for a tool of that server as Antigravity marks it, and `use_tool: <server>__<tool>` as Grok does. With `outputSchemas`, a prompt `answer: <json>` gives that answer. A prompt `continued` sends one message that goes on under its `messageId` after a thought.

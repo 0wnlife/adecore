@@ -1,7 +1,15 @@
 import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { attachmentImageMime, type AgentKind, type ChatAttachment, type ModelSelection, type RuntimeMode } from '@adecore/agent-contracts';
+import {
+    attachmentImageMime,
+    type AgentKind,
+    type ChatAttachment,
+    type ChatOutputSchema,
+    type ChatTurnLimit,
+    type ModelSelection,
+    type RuntimeMode
+} from '@adecore/agent-contracts';
 import { isWithin } from '@adecore/utils/path';
 import { isRecord } from '@adecore/utils/record';
 import { systemClock, type Clock } from '../clock.ts';
@@ -42,6 +50,7 @@ import {
     type AcpTurnUsage
 } from './acp-protocol.ts';
 import { soleAgentSignIn } from './acp-sign-in.ts';
+import { refusesSchema, RESPONSE_FORMAT, type AcpOwnSchemas, type AcpSchemaRoute } from './acp-structured-output.ts';
 import { AcpSubagents } from './acp-subagents.ts';
 import { acpInitialize, AcpV2Sessions, sessionV1, type AcpIdleResult, type AcpTurnState } from './acp-versions.ts';
 import type {
@@ -138,6 +147,14 @@ export interface AcpAgentSpec {
     // The oldest `x.y.z` the agent names in `initialize.agentInfo.version` that a chat starts on, and what a person does
     // about an older one. A version the agent does not name, or names otherwise, passes.
     minVersion?: { version: string; updateHint: string };
+    // The agent's own way to answer in a JSON Schema over version 1, for one that announces none in `initialize`.
+    outputSchemas?: AcpOwnSchemas;
+    // Whether a prompt may carry a JSON Schema, each time a process of the agent answered `initialize`.
+    onOutputSchemas?(takes: boolean): void;
+}
+
+function schemaRefused(events: BackendEvent[]): BackendEvent[] {
+    return events.map((event) => (event.type === 'turn.done' ? { ...event, schemaRefused: true } : event));
 }
 
 /* Whether an `x.y.z` version is older than the floor; a version that is not one says nothing. */
@@ -185,6 +202,8 @@ interface PromptState {
     steers: Array<() => void>;
     // The calls of the turn that have not ended, which may run long without an update.
     tools: Set<string>;
+    // The schema the turn answers in; every prompt of the turn carries it, since the last answer is the one that counts.
+    schema: ChatOutputSchema | null;
 }
 
 // How long a reply the agent started by itself stays open after its `usage_update`. The agent's next step can follow a
@@ -325,6 +344,8 @@ class AcpBackend implements ChatBackend {
     private busy = false;
     private transport: JsonRpcTransport | null = null;
     private capabilities: AcpAgentCapabilities | null = null;
+    // How a prompt of this process carries a JSON Schema; null where the agent takes none.
+    private schemas: AcpSchemaRoute | null = null;
     // The launch's MCP servers whose transport the agent takes, which every session request names.
     private mcpServers: readonly ChatMcpServer[] = [];
     private sessionId = '';
@@ -486,6 +507,8 @@ class AcpBackend implements ChatBackend {
         }
 
         this.capabilities = capabilities;
+        this.schemas = this.schemaRoute(spoken, capabilities);
+        this.spec.onOutputSchemas?.(this.schemas !== null);
         this.spec.onAuth?.(capabilities.auth);
         this.mcpServers = this.reachableMcpServers(capabilities);
         this.nameMcpTools(this.protocol);
@@ -503,6 +526,18 @@ class AcpBackend implements ChatBackend {
         for (const params of this.early.splice(0)) {
             this.emitAll(this.protocol.update(this.sessionId, params));
         }
+    }
+
+    /* How this agent takes a schema with a prompt: as the protocol has it when it says so, else in the way its spec names. */
+    private schemaRoute(spoken: 1 | 2, { outputSchemas, version }: AcpAgentCapabilities): AcpSchemaRoute | null {
+        if (outputSchemas) {
+            return RESPONSE_FORMAT;
+        }
+
+        const own = this.spec.outputSchemas;
+
+        // An agent that does not know the field ignores it, so one that names no version is not trusted to have it.
+        return own === undefined || spoken !== 1 || version === null || olderThan(version, own.since) ? null : own.route;
     }
 
     /* A response that names a session's options, in the shape of version 1 whichever version the agent speaks. */
@@ -940,6 +975,14 @@ class AcpBackend implements ChatBackend {
             return;
         }
 
+        const schema = input.outputSchema ?? null;
+
+        if (schema !== null && this.schemas === null) {
+            this.emitAll(this.protocol.abort(input.promptId, `${this.spec.name} cannot answer in a JSON Schema`));
+
+            return;
+        }
+
         const prompt = this.promptBlocks(input);
 
         const turn: PromptState = {
@@ -950,7 +993,8 @@ class AcpBackend implements ChatBackend {
             crosses: this.busy,
             requests: 0,
             steers: [],
-            tools: new Set()
+            tools: new Set(),
+            schema
         };
 
         this.prompt = turn;
@@ -962,7 +1006,8 @@ class AcpBackend implements ChatBackend {
     /* One `session/prompt` of a turn. Its answer ends the turn unless a later request of the same turn still runs. */
     private requestPrompt(transport: JsonRpcTransport, turn: PromptState, prompt: unknown[]): Promise<unknown> {
         turn.requests += 1;
-        const sent = transport.request('session/prompt', { sessionId: this.sessionId, prompt }, { timeoutMs: null });
+        const fields = turn.schema === null ? {} : this.schemas?.fields(turn.schema);
+        const sent = transport.request('session/prompt', { sessionId: this.sessionId, prompt, ...fields }, { timeoutMs: null });
 
         sent.then(
             (result) => {
@@ -990,7 +1035,7 @@ class AcpBackend implements ChatBackend {
                     if (turn.requests === 0) {
                         this.closePrompt();
                         this.keepDaemons();
-                        this.emitAll(this.protocol.finish(result, turn.promptId, turn.cancelled));
+                        this.emitAll(this.finishPrompt(result, turn));
                     }
                 }
             },
@@ -1014,12 +1059,33 @@ class AcpBackend implements ChatBackend {
                 if (transport.alive && this.prompt === turn && turn.requests === 0) {
                     this.closePrompt();
                     const limit = error instanceof JsonRpcError ? acpErrorLimit(error.code, error.data, this.spec.kind ?? null) : null;
-                    this.emitAll(this.protocol.abort(turn.promptId, turn.cancelled ? null : errorText(error), limit));
+                    const code = error instanceof JsonRpcError ? error.code : null;
+                    this.emitAll(this.failPrompt(turn, code, errorText(error), limit));
                 }
             }
         );
 
         return sent;
+    }
+
+    /* The end of a prompt the agent answered, with what it says of the turn's schema. */
+    private finishPrompt(result: unknown, turn: PromptState): BackendEvent[] {
+        const end = turn.schema === null || turn.cancelled ? null : (this.schemas?.read(result) ?? null);
+
+        if (end !== null && 'refused' in end) {
+            return schemaRefused(this.protocol.abort(turn.promptId, end.refused));
+        }
+
+        const events = this.protocol.finish(result, turn.promptId, turn.cancelled);
+
+        return end === null ? events : events.map((event) => (event.type === 'turn.done' && event.state === 'done' ? { ...event, answer: end } : event));
+    }
+
+    /* The end of a prompt on an error of the agent, which may be about the turn's schema. */
+    private failPrompt(turn: PromptState, code: number | null, text: string, limit: ChatTurnLimit | null): BackendEvent[] {
+        const events = this.protocol.abort(turn.promptId, turn.cancelled ? null : text, limit);
+
+        return turn.schema !== null && !turn.cancelled && refusesSchema(code, text) ? schemaRefused(events) : events;
     }
 
     /*
@@ -1507,7 +1573,7 @@ class AcpBackend implements ChatBackend {
             this.report(state.result);
             this.closePrompt();
             this.keepDaemons();
-            this.emitAll(this.finishIdle(state.result, turn.promptId, turn.cancelled));
+            this.emitAll(this.finishIdle(state.result, turn));
 
             return;
         }
@@ -1516,24 +1582,26 @@ class AcpBackend implements ChatBackend {
         this.forgetWake();
 
         if (woken?.spoken === true) {
-            this.emitAll(this.finishIdle(state.result, undefined, false));
+            this.emitAll(this.finishIdle(state.result, null));
         }
     }
 
     /* The end of a turn over version 2, where a failure is a stop reason with the error a version 1 prompt is refused with. */
-    private finishIdle(result: AcpIdleResult, promptId: string | undefined, cancelled: boolean): BackendEvent[] {
-        if (cancelled || result.stopReason !== 'error') {
-            return this.protocol.finish(result, promptId, cancelled);
+    private finishIdle(result: AcpIdleResult, turn: PromptState | null): BackendEvent[] {
+        if (turn?.cancelled === true || result.stopReason !== 'error') {
+            return turn === null ? this.protocol.finish(result, undefined) : this.finishPrompt(result, turn);
         }
 
         if (!isRecord(result.error)) {
-            return this.protocol.abort(promptId, `${this.spec.name} ended this turn on an error and did not say why.`);
+            return this.protocol.abort(turn?.promptId, `${this.spec.name} ended this turn on an error and did not say why.`);
         }
 
         const { code, data } = result.error;
-        const limit = acpErrorLimit(typeof code === 'number' ? code : null, data, this.spec.kind ?? null);
+        const known = typeof code === 'number' ? code : null;
+        const limit = acpErrorLimit(known, data, this.spec.kind ?? null);
+        const text = rpcErrorText(result.error);
 
-        return this.protocol.abort(promptId, rpcErrorText(result.error), limit);
+        return turn === null ? this.protocol.abort(undefined, text, limit) : this.failPrompt(turn, known, text, limit);
     }
 
     /* The answer to a permission request, of the chat's own session or of a subagent's. */
@@ -1584,7 +1652,8 @@ class AcpBackend implements ChatBackend {
             return;
         }
 
-        if (turn !== null && turn.started) {
+        // The answer to a schema comes only with the response, so such a turn waits for it.
+        if (turn !== null && turn.started && turn.schema === null) {
             this.closePrompt();
             const taskId = `held-prompt-${++this.releasedCount}`;
             const ref = this.protocol.runningAsyncCall;
