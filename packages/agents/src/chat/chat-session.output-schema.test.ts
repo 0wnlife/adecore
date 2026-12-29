@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { ChatEvent, ChatInfo, ChatItem, ChatOutputSchema, ChatTurnItem } from '@adecore/agent-contracts';
 import type { BackendEvent, BackendHost, BackendLaunch, TurnInput } from '../backends/backend.ts';
 import { createGrokProvider } from '../providers/acp-vendors.ts';
+import { ModelCatalog } from '../providers/catalog.ts';
 import type { ChatProvider } from '../providers/provider.ts';
 import * as providers from '../testing/providers.ts';
 import { flush, info } from './chat-session.fixture.test.ts';
@@ -27,12 +28,44 @@ interface Started {
     gone: boolean;
 }
 
+/* Three models of a provider whose catalog says of the first that it answers in a schema and of the second that it does not. */
+function modelCatalog(): ModelCatalog {
+    return new ModelCatalog({
+        defaultModel: 'yes',
+        profiles: { plain: { options: [], contextWindowTokens: {} } },
+        models: [
+            { slug: 'yes', name: 'Yes', profile: 'plain', structuredOutput: true },
+            { slug: 'no', name: 'No', profile: 'plain', structuredOutput: false },
+            { slug: 'unsaid', name: 'Unsaid', profile: 'plain' }
+        ]
+    });
+}
+
+/* An agent that says only once it started whether it takes a schema. */
+function lateProvider(announces: 'turn' | undefined): { provider: ChatProvider; announce: () => void } {
+    const capabilities = { ...codexProvider.capabilities };
+    delete capabilities.structuredOutput;
+    let known = false;
+
+    return {
+        provider: { ...codexProvider, name: 'Late', capabilities, structuredOutputKnown: () => known },
+        announce: () => {
+            known = true;
+
+            if (announces !== undefined) {
+                capabilities.structuredOutput = announces;
+            }
+        }
+    };
+}
+
 /* A chat whose every process the test speaks for. */
 function chat(
     provider: ChatProvider = claudeProvider,
     patch: Partial<ChatInfo> = {},
     items: ChatItem[] = [],
-    emit: (event: ChatEvent) => void = () => undefined
+    emit: (event: ChatEvent) => void = () => undefined,
+    start: () => Promise<void> | void = () => undefined
 ) {
     const started: Started[] = [];
 
@@ -54,7 +87,7 @@ function chat(
                         return !process.gone;
                     },
                     pid: null,
-                    start: async () => undefined,
+                    start: async () => start(),
                     sendTurn: (input) => {
                         process.sent.push(input);
                     },
@@ -153,7 +186,7 @@ describe('a schema that is refused', () => {
     test('on a CLI that takes none, before anything starts', () => {
         const run = chat(createGrokProvider({}));
 
-        expect(() => run.session.send('count', { outputSchema: COUNT })).toThrow(expect.objectContaining({ code: 'chat-unsupported' }));
+        expect(() => run.session.send('count', { outputSchema: COUNT })).toThrow(expect.objectContaining({ code: 'output-schema-unsupported' }));
         expect(run.started).toHaveLength(0);
         expect(run.session.thread.list()).toHaveLength(0);
     });
@@ -165,6 +198,178 @@ describe('a schema that is refused', () => {
         await expect(run.session.sendInput('count', { outputSchema })).rejects.toMatchObject({ code: 'output-schema-invalid' });
         expect(run.started).toHaveLength(0);
     });
+});
+
+describe('a schema on a model that takes none', () => {
+    const notes = (session: ChatSession): string[] =>
+        session.thread.list().flatMap((item) => (item.kind === 'note' && item.level === 'error' ? [item.text] : []));
+
+    test('is refused by the name of the model, before anything starts', () => {
+        const run = chat({ ...codexProvider, catalog: modelCatalog() }, { selection: { model: 'no', options: {} } });
+
+        expect(() => run.session.send('count', { outputSchema: COUNT })).toThrow(
+            expect.objectContaining({ code: 'output-schema-unsupported', message: 'No cannot answer in a JSON Schema' })
+        );
+        expect(run.started).toHaveLength(0);
+        expect(run.session.thread.list()).toHaveLength(0);
+    });
+
+    test('a model the catalog says nothing of, or no longer has, is taken unless the provider answers by model', async () => {
+        for (const byModel of [false, true]) {
+            const catalog = modelCatalog();
+            const provider: ChatProvider = { ...codexProvider, catalog, ...(byModel ? { structuredOutputByModel: true } : {}) };
+            const accepted: boolean[] = [];
+
+            // `normalize` keeps an unknown model from being picked, but a list the agent reports can drop the one a chat is on.
+            const dropped = chat(provider, { selection: { model: 'yes', options: {} } });
+            const unsaid = chat(provider, { selection: { model: 'unsaid', options: {} } });
+            const marked = chat({ ...provider, catalog: modelCatalog() }, { selection: { model: 'yes', options: {} } });
+            catalog.adopt([{ slug: 'unsaid', name: 'Unsaid' }], 'unsaid');
+
+            for (const run of [marked, unsaid, dropped]) {
+                try {
+                    run.session.send('count', { outputSchema: COUNT });
+                    accepted.push(true);
+                } catch {
+                    accepted.push(false);
+                }
+            }
+
+            await flush();
+            expect(accepted).toEqual([true, !byModel, !byModel]);
+        }
+    });
+
+    test('ends the turn of a queued message when the model changed while it waited, and its prompt goes nowhere', async () => {
+        const run = chat({ ...codexProvider, catalog: modelCatalog() });
+        run.session.send('work');
+        await flush();
+        const { turnId } = run.session.send('count', { outputSchema: COUNT });
+        run.session.send('later');
+        run.session.configure({ selection: { model: 'no', options: {} } });
+        run.done();
+        await flush();
+
+        expect(run.turns().find((turn) => turn.id === turnId)).toMatchObject({ state: 'error', errorCode: 'output-schema-unsupported' });
+        expect(run.turns().find((turn) => turn.id === turnId)?.structuredOutput).toBeUndefined();
+        expect(notes(run.session)).toEqual(['No cannot answer in a JSON Schema']);
+        expect(run.started).toHaveLength(1);
+        expect(run.started[0]!.sent.map((input) => input.text)).toEqual(['work']);
+        expect(run.session.info).toMatchObject({ activeTurnId: null, queuePaused: true, queue: [{ text: 'later' }] });
+    });
+
+    test('runs a queued message when the model changed back in time', async () => {
+        const run = chat({ ...codexProvider, catalog: modelCatalog() });
+        run.session.send('work');
+        await flush();
+        run.session.send('count', { outputSchema: COUNT });
+        run.session.configure({ selection: { model: 'no', options: {} } });
+        run.session.configure({ selection: { model: 'yes', options: {} } });
+        run.done();
+        await flush();
+        run.done({ count: 1 });
+
+        expect(run.turns().at(-1)).toMatchObject({ state: 'done', structuredOutput: { state: 'valid' } });
+    });
+
+    test('fails a wake that owes an answer in one, rather than run it without', async () => {
+        const run = chat({ ...codexProvider, catalog: modelCatalog() });
+        run.session.send('count', { outputSchema: COUNT });
+        await flush();
+        run.done();
+        run.session.configure({ selection: { model: 'no', options: {} } });
+        const woken = run.session.wake({ text: 'the task is done', label: 'Task', taskIds: ['task-1'] })!;
+        await flush();
+
+        expect(run.turns().find((turn) => turn.id === woken)).toMatchObject({ state: 'error', errorCode: 'output-schema-unsupported' });
+        expect(run.started.flatMap(({ sent }) => sent)).toHaveLength(1);
+    });
+
+    test('fails a turn a restart takes up again, before a process starts', async () => {
+        const turn: ChatTurnItem = {
+            id: 'turn-1',
+            kind: 'turn',
+            createdAt: 1,
+            turnId: 'turn-1',
+            state: 'running',
+            outputSchema: COUNT,
+            endedAt: null,
+            costUsd: 0
+        };
+        const provider = { ...codexProvider, catalog: modelCatalog() };
+        const run = chat(provider, { activeTurnId: 'turn-1', agentSessionId: 'conversation', selection: { model: 'no', options: {} } }, [turn]);
+        await run.session.resume('turn-1', 2, { prompt: 'go on', note: 'restarted', preamble: null });
+
+        expect(run.turns()[0]).toMatchObject({ state: 'error', errorCode: 'output-schema-unsupported' });
+        expect(run.turns()[0]!.resumePending).toBeUndefined();
+        expect(run.started).toHaveLength(0);
+        expect(run.session.info.activeTurnId).toBeNull();
+    });
+});
+
+describe('an agent that says only at its start whether it takes a schema', () => {
+    test('is never sent the prompt when it takes none, and refuses the next one at once', async () => {
+        const { provider, announce } = lateProvider(undefined);
+        const run = chat(provider, {}, [], undefined, announce);
+        run.session.send('count', { outputSchema: COUNT });
+        await flush();
+
+        expect(run.turns()[0]).toMatchObject({ state: 'error', errorCode: 'output-schema-unsupported' });
+        expect(run.started.map(({ sent }) => sent)).toEqual([[]]);
+        expect(() => run.session.send('count', { outputSchema: COUNT })).toThrow(expect.objectContaining({ code: 'output-schema-unsupported' }));
+
+        run.session.send('hello');
+        await flush();
+        run.done();
+
+        expect(run.started.map(({ sent }) => sent.map((input) => input.text))).toEqual([['hello']]);
+        expect(run.turns().at(-1)).toMatchObject({ state: 'done' });
+        expect(run.turns().at(-1)!.errorCode).toBeUndefined();
+    });
+
+    test('is asked only once its start is over, on the model it was started on', async () => {
+        const { provider, announce } = lateProvider('turn');
+        const starting = Promise.withResolvers<void>();
+        const run = chat({ ...provider, catalog: modelCatalog(), structuredOutputByModel: true }, {}, [], undefined, () => starting.promise);
+        run.session.send('count', { outputSchema: COUNT });
+        await flush();
+        expect(run.turns()[0]!.state).toBe('running');
+        expect(run.started[0]!.sent).toHaveLength(0);
+
+        announce();
+        await flush();
+        expect(run.started[0]!.sent).toHaveLength(0);
+
+        starting.resolve();
+        await flush();
+        expect(run.started[0]!.sent.map((input) => input.outputSchema)).toEqual([COUNT]);
+    });
+});
+
+test('a schema the agent or its API turned down has a code of its own, which a turn without a schema never gets', async () => {
+    const run = chat();
+    const refused: BackendEvent = { type: 'turn.done', state: 'error', costUsd: 0, error: 'Invalid schema for response_format', schemaRefused: true };
+    run.session.send('count', { outputSchema: COUNT });
+    await flush();
+    run.event(refused);
+    run.session.send('hello');
+    await flush();
+    run.event(refused);
+
+    expect(run.turns().map((turn) => [turn.state, turn.errorCode, turn.structuredOutput])).toEqual([
+        ['error', 'output-schema-refused', undefined],
+        ['error', undefined, undefined]
+    ]);
+    expect(run.session.thread.list().find((item) => item.kind === 'note')).toMatchObject({ level: 'error', text: 'Invalid schema for response_format' });
+});
+
+test('a CLI that ends over the schema it was started with gives its turn the same code', async () => {
+    const run = chat();
+    run.session.send('count', { outputSchema: COUNT });
+    await flush();
+    run.event({ type: 'exit', exitCode: 1, stderr: 'not a valid JSON Schema', schemaRefused: true });
+
+    expect(run.turns()).toMatchObject([{ state: 'error', errorCode: 'output-schema-refused' }]);
 });
 
 describe('a CLI that takes a schema at its start', () => {

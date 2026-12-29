@@ -59,7 +59,22 @@ async function askVerdict(chats: ChatCore, chatId: string): Promise<string> {
 
 All three belong to a turn that is `done`. A turn that failed or was stopped has no `structuredOutput`. A turn the agent opened that the next message closes before it answered is `done` and `missing`. Nothing asks the agent again by itself: a host that wants another try sends another message with the schema.
 
-The option is the host's. `chat.send` on the wire does not take it, but clients do see the schema and the result on the turn. [`capabilities.structuredOutput`](/agent-contracts/providers#providers) says whether a CLI takes a schema, for each turn or for its whole process. Without that capability the send is refused with `chat-unsupported`, before anything starts.
+The option is the host's. `chat.send` on the wire does not take it, but clients do see the schema and the result on the turn. [`capabilities.structuredOutput`](/agent-contracts/providers#providers) says whether a CLI takes a schema, for each turn or for its whole process, and `structuredOutput: false` on a model says that this one does not.
+
+### Refusals
+
+A turn that asks for a schema never runs without one. Where it is refused depends on when it is known:
+
+| When | What a host sees |
+| --- | --- |
+| At the send: the provider or the model takes no schema | The send fails with `output-schema-unsupported`, and nothing is queued or started |
+| At the send: the schema cannot be used | The send fails with `output-schema-invalid` |
+| When the turn is about to run: the model changed while the message waited, or an agent said only at its start that it takes none | The turn ends as `error` with `errorCode: 'output-schema-unsupported'`. The prompt never went out |
+| While the turn runs: the CLI or its API turned this schema down | The turn ends as `error` with `errorCode: 'output-schema-refused'` |
+
+The reason to show is the error note in the turn. As after every failed turn, the queue waits for the person. A turn that goes on with earlier work in the same schema is refused the same way.
+
+### What a schema goes with
 
 The schema goes with the work it was sent for:
 
@@ -74,7 +89,7 @@ The schema goes with the work it was sent for:
 - It takes `type`, `enum`, `const`, `properties`, `required`, `additionalProperties`, `propertyNames`, `items`, `prefixItems`, `anyOf`, `oneOf`, `allOf`, `not`, `$defs`, `definitions`, a `$ref` inside the schema, and the limits on numbers, lengths and counts.
 - Every other keyword that would constrain the answer is refused, such as `pattern`, `patternProperties`, `if` and a `$ref` to another document. `format` is allowed but not checked, as in JSON Schema 2020-12.
 
-A CLI or its model can be stricter than this about a schema. The turn then fails with the CLI's message.
+A CLI or its model can be stricter than this about a schema. The turn then fails with the CLI's message, and with `output-schema-refused` where the backend can tell that the schema was the reason.
 
 ## Approvals and questions
 

@@ -169,6 +169,13 @@ export const ChatStructuredOutputSchema = z.object({
 });
 export type ChatStructuredOutput = z.infer<typeof ChatStructuredOutputSchema>;
 
+/*
+ * Why a turn failed, where a host acts on the reason. `output-schema-unsupported`: the provider or the model takes no
+ * schema, and the prompt never reached it. `output-schema-refused`: it was asked, and turned this schema down.
+ */
+export const ChatTurnErrorCodeSchema = openValues(z.enum(['output-schema-unsupported', 'output-schema-refused']), 'ChatTurnErrorCode');
+export type ChatTurnErrorCode = z.infer<typeof ChatTurnErrorCodeSchema>;
+
 // A message typed while a turn was running; the daemon sends it when that turn settles.
 export const ChatQueuedMessageSchema = z.object({
     id: z.string().min(1),
@@ -851,6 +858,8 @@ export const ChatTurnItemSchema = z.object({
     outputSchema: ChatOutputSchemaSchema.optional(),
     // What came of `outputSchema`, on a turn that ended as `done`; a turn that failed or was stopped has none.
     structuredOutput: ChatStructuredOutputSchema.optional(),
+    // Set on a turn that ended in an error a host can act on; the reason a person reads is the note in the turn.
+    errorCode: ChatTurnErrorCodeSchema.optional(),
     // Set when `checkpointDiff` lists every file but holds back diffs past the first few; `chat.turnDiff` answers the whole.
     checkpointDiffRef: ChatPayloadRefSchema.optional()
 });

@@ -626,6 +626,10 @@ export class ThreadProjector {
                     events.push(this.note('error', event.error));
                 }
 
+                if (event.state === 'error' && event.schemaRefused === true) {
+                    this.noteRefusedSchema(events);
+                }
+
                 this.finishTurn(event.state, event.costUsd, events, event.native, event.limit, event.answer);
 
                 break;
@@ -639,12 +643,27 @@ export class ThreadProjector {
             case 'exit':
                 this.pendingMetadata.clear();
                 events.push(this.thread.patchInfo({ effectiveRuntimeMode: undefined, permissionMode: undefined }));
+
+                if (event.schemaRefused === true) {
+                    this.noteRefusedSchema(events);
+                }
+
                 this.finishProcess(event.exitCode, event.stderr ?? null, event.signal ?? null, events);
 
                 break;
         }
 
         return events;
+    }
+
+    /* On the turn itself, so a host can tell it from a turn that failed on its work. */
+    private noteRefusedSchema(events: ChatEvent[]): void {
+        const turnId = this.thread.info.activeTurnId;
+        const turn = turnId === null ? undefined : this.thread.get(turnId);
+
+        if (turn?.kind === 'turn' && turn.outputSchema !== undefined) {
+            events.push(this.thread.upsert({ ...turn, errorCode: 'output-schema-refused' }));
+        }
     }
 
     /* A turn nobody asked for: no message of the person in front of it, the task's summary as its label. */

@@ -911,8 +911,10 @@ export class ChatSession {
 
     /* A copy of the schema a turn can be held to; refused here, before anything is queued or started for it. */
     private vettedSchema(outputSchema: ChatOutputSchema): ChatOutputSchema {
-        if (this.options.provider.capabilities.structuredOutput === undefined) {
-            throw new ChatError('chat-unsupported', `${this.options.provider.name} cannot answer in a JSON Schema`);
+        const refusal = this.schemaRefusal(this.info.selection.model, false);
+
+        if (refusal !== null) {
+            throw refusal;
         }
 
         const read = readOutputSchema(outputSchema);
@@ -922,6 +924,62 @@ export class ChatSession {
         }
 
         return read.schema;
+    }
+
+    /*
+     * Why this provider on this model takes no schema; null when it does. What an agent has yet to say of itself counts as
+     * a yes until `started`, when it had its chance.
+     */
+    private schemaRefusal(model: string, started: boolean): ChatError | null {
+        const { provider } = this.options;
+        const unsure = !started && provider.structuredOutputKnown?.() === false;
+        const answers = provider.catalog.answersInSchema(model);
+
+        if (answers === false || (answers === undefined && provider.structuredOutputByModel === true && !unsure)) {
+            return new ChatError('output-schema-unsupported', `${provider.catalog.nameOf(model)} cannot answer in a JSON Schema`);
+        }
+
+        return provider.capabilities.structuredOutput === undefined && !unsure
+            ? new ChatError('output-schema-unsupported', `${provider.name} cannot answer in a JSON Schema`)
+            : null;
+    }
+
+    /*
+     * Why the open turn cannot have its schema, asked when it is about to run: the model may have changed since its message
+     * was accepted, and an agent may have said only now what it takes. Once the process has
+     * `started`, both the model it was launched on and the one picked since have to take it.
+     */
+    private openTurnRefusal(started: boolean): ChatError | null {
+        const turn = this.info.activeTurnId === null ? undefined : this.thread.get(this.info.activeTurnId);
+
+        if (turn?.kind !== 'turn' || turn.outputSchema === undefined) {
+            return null;
+        }
+
+        const launched = started ? this.launchedSelection : null;
+
+        return (launched === null ? null : this.schemaRefusal(launched.model, started)) ?? this.schemaRefusal(this.info.selection.model, started);
+    }
+
+    /* Ends the open turn over its schema without a word to the CLI, so what its prompt carried waits for the next one. */
+    private refuseTurn(turnId: string, refusal: ChatError): void {
+        const turn = this.thread.get(turnId);
+
+        if (turn?.kind === 'turn') {
+            this.emit([this.thread.upsert({ ...turn, resumePending: undefined, errorCode: 'output-schema-unsupported' })]);
+        }
+
+        this.failUnsent(turnId, refusal);
+    }
+
+    /* Ends the open turn, whose prompt never went out, with the reason; the queue waits for the person as after any failed turn. */
+    private failUnsent(turnId: string, error: ChatError): void {
+        this.pendingPreambles = this.preambles;
+        this.submission = null;
+        this.pauseQueue(true);
+        this.emit(this.projector.project(this.generation, { type: 'turn.done', state: 'error', costUsd: 0, error: error.message }));
+        this.settleCheckpoint(turnId);
+        this.options.persist();
     }
 
     /* The chats and views a message pointed at as the host names them; without a host's `references` they are dropped. */
@@ -1669,6 +1727,15 @@ export class ChatSession {
                 return;
             }
 
+            const refusal = this.openTurnRefusal(false);
+
+            if (refusal !== null) {
+                this.clearStartWarning();
+                this.refuseTurn(turnId, refusal);
+
+                return;
+            }
+
             backend = await this.ensureBackend();
         } catch (e) {
             if (this.pendingStart !== pending) {
@@ -1693,6 +1760,14 @@ export class ChatSession {
         }
 
         this.clearStartWarning();
+        const refusal = this.openTurnRefusal(true);
+
+        if (refusal !== null) {
+            this.refuseTurn(turnId, refusal);
+
+            return;
+        }
+
         // The turn keeps the checkpoint it started with, so its card still shows everything it changed.
         this.turnReady = Promise.resolve();
         const unheard = this.unheardPrompt(turn);
@@ -3000,10 +3075,11 @@ export class ChatSession {
         }
 
         const pending = this.watchStart(turnId);
+        const refusal = this.openTurnRefusal(false);
         let backend: Promise<ChatBackend>;
 
         try {
-            backend = this.ensureBackend();
+            backend = refusal === null ? this.ensureBackend() : Promise.reject(refusal);
         } catch (error) {
             // What the host prepares for a launch (its folders, its instructions) can throw too; the turn already opened, so it fails.
             backend = Promise.reject(asError(error));
@@ -3017,6 +3093,12 @@ export class ChatSession {
                     return;
                 }
 
+                const late = this.openTurnRefusal(true);
+
+                if (late !== null) {
+                    throw late;
+                }
+
                 this.clearStartWarning();
                 work(started);
             })
@@ -3025,12 +3107,13 @@ export class ChatSession {
                     this.clearStartWarning();
 
                     if (error instanceof ChatError && error.code === 'chat-busy') {
-                        this.pendingPreambles = this.preambles;
-                        this.submission = null;
-                        this.pauseQueue(true);
-                        this.emit(this.projector.project(generation, { type: 'turn.done', state: 'error', costUsd: 0, error: error.message }));
-                        this.settleCheckpoint(turnId);
-                        this.options.persist();
+                        this.failUnsent(turnId, error);
+
+                        return;
+                    }
+
+                    if (error instanceof ChatError && error.code === 'output-schema-unsupported') {
+                        this.refuseTurn(turnId, error);
 
                         return;
                     }

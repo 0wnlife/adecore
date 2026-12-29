@@ -63,6 +63,23 @@ describe('reading what a newer host sent', () => {
         expect<unknown>(readable(ChatItemSchema, future).data).toEqual(future);
     });
 
+    test('keeps a turn that failed for a reason it does not know', () => {
+        const failed = {
+            id: 'turn-1',
+            kind: 'turn',
+            createdAt: 1,
+            turnId: 'turn-1',
+            state: 'error',
+            endedAt: 2,
+            costUsd: 0,
+            errorCode: 'output-schema-refused'
+        };
+        const future = { ...failed, errorCode: 'something-new' };
+
+        expect<unknown>(ChatItemSchema.parse(failed)).toEqual(failed);
+        expect<unknown>(readable(ChatItemSchema, future).data).toEqual(future);
+    });
+
     test('keeps an item of an unknown kind in its place with the fields every item has and the item as it came', () => {
         const future = { id: 'future-1', kind: 'future-kind', createdAt: 3, turnId: 'turn-1', shape: { nested: [1] } };
         const { data, degraded } = readable(ChatAttachResultSchema, { info, items: [user, future, approval] });
@@ -183,6 +200,7 @@ describe('the tables that type a tolerant read', () => {
             ChatGoalStatus: true,
             ChatRequestKind: true,
             ChatStructuredOutputState: true,
+            ChatTurnErrorCode: true,
             ChatTurnLimitKind: true,
             RuntimeMode: true,
             TaskPauseKind: true,

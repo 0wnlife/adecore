@@ -18,7 +18,7 @@ A list of an open union also leaves out a member without the `base` fields, beca
 
 `wireStampOf(schema)` returns the stamp on one schema object, as a `WireStamp`. `wireStampsIn(schema)` returns every stamp below a schema as `WireStampAt` entries, each with the path of the input it applies to. A generator for another language reads them, so a client in that language degrades the same values. The stamps live in a `WeakMap` keyed by the schema object, so they still work when the app and the contracts load different copies of zod.
 
-These contracts stamp `ChatItemSchema` (tag `kind`, base `id`, `createdAt` and `turnId`), `ChatEventSchema` (tag `type`), the pending requests of `chat.subagent`, the `chats` of `chat.list`, and the vocabularies of agent and goal statuses, request kinds, runtime modes, usage providers, turn limits, structured output, background tasks and tasks. An app stamps its own schemas with the same helpers, and also an ADE CORE schema it wants to treat as open.
+These contracts stamp `ChatItemSchema` (tag `kind`, base `id`, `createdAt` and `turnId`), `ChatEventSchema` (tag `type`), the pending requests of `chat.subagent`, the `chats` of `chat.list`, and the vocabularies of agent and goal statuses, request kinds, runtime modes, usage providers, turn limits, turn error codes, structured output, background tasks and tasks. An app stamps its own schemas with the same helpers, and also an ADE CORE schema it wants to treat as open.
 
 ## Reading
 

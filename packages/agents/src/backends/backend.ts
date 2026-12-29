@@ -295,11 +295,14 @@ export type BackendEvent =
           signIn?: boolean;
           // What the CLI answered in the turn's schema, unchecked; absent when it gave nothing.
           answer?: BackendAnswer;
+          // The CLI or its API turned down the schema itself, on a turn that ends as `error` for it; `error` has its reason.
+          schemaRefused?: boolean;
       }
     // The CLI could not be reached or refused the request; the turn ends and the chat needs a new one.
     | { type: 'failed'; message: string; processAlive?: boolean }
     // `stderr` is the last of what the CLI wrote there, for an exit with an error code. `signal` is one the backend did not send.
-    | { type: 'exit'; exitCode: number | null; stderr?: string; signal?: string };
+    // `schemaRefused` is that of `turn.done`, for a CLI that ends over a schema it was started with.
+    | { type: 'exit'; exitCode: number | null; stderr?: string; signal?: string; schemaRefused?: boolean };
 
 export interface BackendHost {
     onEvent(event: BackendEvent): void;

@@ -55,6 +55,8 @@ export {
     type ChatOutputSchema,
     ChatStructuredOutputSchema,
     type ChatStructuredOutput,
+    ChatTurnErrorCodeSchema,
+    type ChatTurnErrorCode,
     ChatQueuedMessageSchema,
     type ChatQueuedMessage,
     ChatBackgroundTaskSchema,
