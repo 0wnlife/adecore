@@ -13,7 +13,8 @@ import type {
     ChatTurnErrorCode,
     ChatTurnLimit,
     ChatUnknownEvent,
-    ChatUnknownItem
+    ChatUnknownItem,
+    ChatUnknownStructuredOutput
 } from './chat.ts';
 import type { RuntimeMode } from './model.ts';
 import type { Task, TaskResult, TaskStatus } from './task.ts';
@@ -38,6 +39,7 @@ export type OpenUnions = {
     ChatItem: { known: ChatItem; unknown: ChatUnknownItem };
     ChatEvent: { known: ChatEvent; unknown: ChatUnknownEvent };
     ChatPendingRequest: { known: ChatApprovalItem | ChatQuestionItem; unknown: ChatUnknownItem };
+    ChatStructuredOutput: { known: ChatStructuredOutput; unknown: ChatUnknownStructuredOutput };
 };
 
 export type OpenWords = {
@@ -46,7 +48,6 @@ export type OpenWords = {
     ChatFailureKind: ChatFailure['kind'];
     ChatGoalStatus: ChatGoalStatus;
     ChatRequestKind: ChatRequestKind;
-    ChatStructuredOutputState: ChatStructuredOutput['state'];
     ChatTurnErrorCode: ChatTurnErrorCode;
     ChatTurnLimitKind: ChatTurnLimit['kind'];
     RuntimeMode: RuntimeMode;
