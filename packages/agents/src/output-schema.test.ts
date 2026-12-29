@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import type { ChatStructuredOutput } from '@adecore/agent-contracts';
 import { z } from 'zod';
 import { checkOutput, jsonAnswer, outputSchemaProblem, readOutputSchema, structuredOutputOf } from './output-schema.ts';
 
@@ -291,6 +292,26 @@ describe('an answer held to its schema', () => {
     test('names a bounded number of problems, each of a bounded length', () => {
         expect(errorsOf({ items: { type: 'string' } }, Array(500).fill(1))).toHaveLength(20);
         expect(errorsOf({ additionalProperties: false }, { ['x'.repeat(10_000)]: 1 })[0]!.length).toBe(500);
+    });
+
+    test('cuts no character in half, in an error of its own or in one of a CLI', () => {
+        // Each has the first half of an emoji as its 500th unit.
+        const said = `${'x'.repeat(499)}😀`;
+        const name = `${'x'.repeat(500 - '/at/'.length - 1)}😀`;
+
+        expect(structuredOutputOf(object({}), { errors: [said], value: 1 })).toEqual({ state: 'invalid', errors: ['x'.repeat(499)], value: 1 });
+        expect(errorsOf({ additionalProperties: false }, { [name]: 1 })).toEqual([`/at/${name.slice(0, -2)}`]);
+        expect(errorsOf({ propertyNames: false }, { [said]: 1 })[0]).not.toMatch(/[\uD800-\uDBFF]$/);
+    });
+
+    test('keeps no number that JSON would write as null, whatever the schema says of it', () => {
+        for (const text of ['{"at":1e999}', '{"at":[{"deep":-1e999}]}']) {
+            const answer = jsonAnswer(text);
+            const invalid: ChatStructuredOutput = { state: 'invalid', errors: ['/: holds a number that is not finite'] };
+
+            expect(structuredOutputOf(object({ at: { type: ['number', 'array'] } }), answer)).toEqual(invalid);
+            expect(structuredOutputOf(object({}), answer)).toEqual(invalid);
+        }
     });
 
     test('holds what a CLI says of an answer to the same number and length', () => {
