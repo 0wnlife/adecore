@@ -176,7 +176,7 @@ export class CodexBackend implements ChatBackend {
     private goalNow: ChatGoal | null = null;
     // A turn Codex opened by itself, such as a goal turn that on a resume (Codex 0.166.0) is already running once the handshake ends.
     private selfTurnId: string | null = null;
-    // A prompt that came in during that turn while the goal is active; a `turn/start` beside it would collide, so it goes out once the turn ends.
+    // A prompt that came in during that turn while the goal is active, or during the turn a late answer started; a `turn/start` beside it would collide, so it goes out once the turn ends.
     private heldPrompt: { nativeInput: unknown[]; promptId: string | undefined; context: string | null; outputSchema: ChatOutputSchema | undefined } | null =
         null;
     // The `/goal` command at work, whose turn a Stop can overtake while its goal requests still run.
@@ -467,8 +467,12 @@ export class CodexBackend implements ChatBackend {
 
         const { nativeInput, context } = this.takeInput(input);
 
-        // Only a goal turn is known to collide (the 0.166.0 goal-resume capture); any other turn Codex opened itself takes the prompt as before.
-        if (this.selfTurnId !== null && this.goalNow?.status === 'active') {
+        const running = this.turnUnnamed ? this.asked : this.askedRunning;
+        const answering = running !== null && running.promptId === null;
+
+        // Of the turns Codex opened itself only a goal turn is known to collide (the 0.166.0 goal-resume capture); any other
+        // takes the prompt as before. The turn of a late answer has a schema of its own, which the prompt must not replace.
+        if (answering || (this.selfTurnId !== null && this.goalNow?.status === 'active')) {
             this.heldPrompt = { nativeInput, promptId: input.promptId, context, outputSchema: input.outputSchema };
 
             return;
@@ -655,7 +659,7 @@ export class CodexBackend implements ChatBackend {
         }
 
         // A steer has to name its turn, and Codex names one only after it took the prompt.
-        if (this.transport && this.turnUnnamed && !(await new Promise<boolean>((resolve) => this.unnamedSteers.add(resolve)))) {
+        if (this.transport && this.turnUnnamed && !(await this.turnNamed())) {
             return false;
         }
 
@@ -998,18 +1002,31 @@ export class CodexBackend implements ChatBackend {
             return this.respond(requestId, answer.rpcId, answer.result);
         }
 
-        const turnId = this.protocol.turnId;
-
-        if (!turnId) {
-            // An optional question can outlive its turn; its answer goes on with that turn's work as plain text.
-            this.startTurn(textInput(answer.text), undefined, outputSchema);
-
-            return true;
-        }
-
-        this.request('turn/steer', { threadId: this.threadId, expectedTurnId: turnId, input: textInput(answer.text) });
+        void this.sendAnswer(answer.text, outputSchema);
 
         return true;
+    }
+
+    /* An answer as plain text: into the turn that runs, or as a turn of its own where the one that asked has ended. */
+    private async sendAnswer(text: string, outputSchema: ChatOutputSchema | undefined): Promise<void> {
+        // A turn asked for but not named yet takes the answer too; a second one beside it would swap their prompts and schemas.
+        // One that is stopped or fails before it has a name takes the answer with it, as a running one does.
+        if (!this.protocol.turnId && this.turnUnnamed && !(await this.turnNamed())) {
+            return;
+        }
+
+        const turnId = this.protocol.turnId;
+
+        if (turnId) {
+            this.request('turn/steer', { threadId: this.threadId, expectedTurnId: turnId, input: textInput(text) });
+        } else {
+            this.startTurn(textInput(text), undefined, outputSchema);
+        }
+    }
+
+    /* Waits for the name of the turn asked for, false when it ends or is stopped without one. */
+    private turnNamed(): Promise<boolean> {
+        return new Promise((resolve) => this.unnamedSteers.add(resolve));
     }
 
     dismissRequest(requestId: string): boolean {
@@ -1138,6 +1155,11 @@ export class CodexBackend implements ChatBackend {
                 this.selfTurnId = nativeTurnId;
             } else if (this.asked !== null) {
                 this.askedRunning = { ...this.asked, turnId: nativeTurnId };
+
+                // The turn of a late answer is no prompt's either, so a prompt that waits for it goes out at its end.
+                if (this.asked.promptId === null) {
+                    this.selfTurnId = nativeTurnId;
+                }
             }
 
             this.acceptPrompt(this.asked?.promptId ?? undefined);
