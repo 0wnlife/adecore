@@ -9,14 +9,14 @@ import { ChatSession } from './chat-session.ts';
 
 const COUNT: ChatOutputSchema = { type: 'object', properties: { count: { type: 'integer' } }, required: ['count'] };
 
-function acpChat(provider: ChatProvider, options: FakeAcpOptions) {
+function acpChat(provider: ChatProvider, options: FakeAcpOptions, env: Record<string, string> = {}) {
     const cli = inProcess(fakeAcpWith(options));
     const watch = chatWatch();
 
     const session = new ChatSession({
         info: info({ provider: provider.kind, selection: provider.catalog.normalize(undefined) }),
         items: [],
-        env: () => ({}),
+        env: () => env,
         emit: watch.look,
         persist: () => undefined,
         persistSoon: () => undefined,
@@ -56,7 +56,7 @@ test('an ACP agent is asked at its start whether it takes a schema, and the host
     await session.dispose();
 });
 
-test('an ACP agent that takes none is refused before its first prompt, and after that at the send', async () => {
+test('an ACP agent that takes none is refused before its prompt goes out', async () => {
     const cases: Array<[ChatProvider, FakeAcpOptions]> = [
         [createGrokProvider({}), { metaVersion: '1.0.44' }],
         [createCopilotProvider({}), {}]
@@ -66,10 +66,65 @@ test('an ACP agent that takes none is refused before its first prompt, and after
         const { session, ask } = acpChat(provider, options);
 
         expect(await ask('history?', COUNT)).toMatchObject({ state: 'error', errorCode: 'output-schema-unsupported' });
-        expect(() => session.send('count', { outputSchema: COUNT })).toThrow(expect.objectContaining({ code: 'output-schema-unsupported' }));
+        expect(await ask('history?', COUNT)).toMatchObject({ state: 'error', errorCode: 'output-schema-unsupported' });
         await ask('history?');
         const said = session.thread.list().flatMap((item) => (item.kind === 'assistant' ? [item.text] : []));
         expect(said.at(-1)).toBe('prompts before: 0');
         await session.dispose();
     }
+});
+
+test('an agent updated since it took no schema gets one, with nothing but such messages to start it', async () => {
+    const provider = createGrokProvider({});
+    const old = acpChat(provider, { metaVersion: '1.0.44' });
+    expect(await old.ask('answer: {"count":7}', COUNT)).toMatchObject({ errorCode: 'output-schema-unsupported' });
+    expect(provider.structuredOutputKnown?.()).toBe(false);
+
+    const updated = acpChat(provider, { outputSchemas: 'grok', metaVersion: '1.0.45' });
+    expect((await updated.ask('answer: {"count":7}', COUNT)).structuredOutput).toEqual({ state: 'valid', value: { count: 7 } });
+    await Promise.all([old.session.dispose(), updated.session.dispose()]);
+});
+
+test('a chat whose process is older than what the provider last heard is refused as one that takes no schema', async () => {
+    const provider = createGrokProvider({});
+    const old = acpChat(provider, { metaVersion: '1.0.44' });
+    await old.ask('hello');
+    const updated = acpChat(provider, { outputSchemas: 'grok', metaVersion: '1.0.45' });
+    await updated.ask('hello');
+    expect(provider.capabilities.structuredOutput).toBe('turn');
+
+    old.session.deliverNote({ noteId: 'told', note: 'told', preamble: 'Heard before the prompt.' });
+    expect(await old.ask('answer: {"count":7}', COUNT)).toMatchObject({ state: 'error', errorCode: 'output-schema-unsupported' });
+    // It never went out, so the next prompt still has to say it.
+    expect(old.session.preambles).toEqual(['Heard before the prompt.']);
+    await old.ask('history?');
+    expect(
+        old.session.thread
+            .list()
+            .flatMap((item) => (item.kind === 'assistant' ? [item.text] : []))
+            .at(-1)
+    ).toBe('prompts before: 1');
+    await Promise.all([old.session.dispose(), updated.session.dispose()]);
+});
+
+test('what Grok takes is known for both of its logins once a chat on either started', async () => {
+    const provider = createGrokProvider({});
+    let changes = 0;
+    provider.onChange?.(() => {
+        changes += 1;
+    });
+
+    const withKey = acpChat(provider, { outputSchemas: 'grok', metaVersion: '1.0.45', authMethod: 'xai.api_key' }, { XAI_API_KEY: 'placeholder' });
+    expect((await withKey.ask('answer: {"count":7}', COUNT)).structuredOutput).toMatchObject({ state: 'valid' });
+    expect([provider.structuredOutputKnown?.(), provider.capabilities.structuredOutput]).toEqual([true, 'turn']);
+    expect(changes).toBeGreaterThan(0);
+
+    const older = acpChat(provider, { metaVersion: '1.0.44', authMethod: 'cached_token' });
+    await older.ask('hello');
+    expect([provider.structuredOutputKnown?.(), provider.capabilities.structuredOutput]).toEqual([false, undefined]);
+
+    const again = acpChat(provider, { outputSchemas: 'grok', metaVersion: '1.0.45', authMethod: 'xai.api_key' }, { XAI_API_KEY: 'placeholder' });
+    await again.ask('hello');
+    expect([provider.structuredOutputKnown?.(), provider.capabilities.structuredOutput]).toEqual([true, 'turn']);
+    await Promise.all([withKey, older, again].map((chat) => chat.session.dispose()));
 });

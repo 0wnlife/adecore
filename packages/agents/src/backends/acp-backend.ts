@@ -12,6 +12,7 @@ import {
 } from '@adecore/agent-contracts';
 import { isWithin } from '@adecore/utils/path';
 import { isRecord } from '@adecore/utils/record';
+import { ChatError } from '../chat-error.ts';
 import { systemClock, type Clock } from '../clock.ts';
 import { errorText } from '../error-text.ts';
 import { MODE_ORDER } from '../modes.ts';
@@ -50,7 +51,7 @@ import {
     type AcpTurnUsage
 } from './acp-protocol.ts';
 import { soleAgentSignIn } from './acp-sign-in.ts';
-import { refusesSchema, RESPONSE_FORMAT, type AcpOwnSchemas, type AcpSchemaRoute } from './acp-structured-output.ts';
+import { refusesSchema, schemaRoute, type AcpOwnSchemas, type AcpSchemaRoute } from './acp-structured-output.ts';
 import { AcpSubagents } from './acp-subagents.ts';
 import { acpInitialize, AcpV2Sessions, sessionV1, type AcpIdleResult, type AcpTurnState } from './acp-versions.ts';
 import type {
@@ -66,6 +67,7 @@ import type {
 } from './backend.ts';
 import { attachmentNote } from './input.ts';
 import { JsonRpcError, JsonRpcTransport, resumeFailure, rpcErrorText, type JsonRpcFrame } from './json-rpc-transport.ts';
+import { olderThan } from './version.ts';
 
 /* How the host names itself in `initialize`. */
 export interface AcpClientInfo {
@@ -87,8 +89,8 @@ export interface AcpAgentSpec {
     modes?: AcpModeMap;
     // The auth method passed to `authenticate` when the agent answers a session request with "authentication
     // required". Absent takes the only method the agent lists, where the agent runs that sign-in itself. Null, or an
-    // agent with no such method, fails the start with `loginHint` instead.
-    authMethod?: string | null;
+    // agent with no such method, fails the start with `loginHint` instead. A function picks it by the environment of the launch.
+    authMethod?: string | null | ((env: Readonly<Record<string, string>>) => string | null);
     // What a person does to sign the agent in, for the error a start without a login fails with.
     loginHint?: string;
     client?: AcpClientInfo;
@@ -157,28 +159,6 @@ function schemaRefused(events: BackendEvent[]): BackendEvent[] {
     return events.map((event) => (event.type === 'turn.done' ? { ...event, schemaRefused: true } : event));
 }
 
-/* Whether an `x.y.z` version is older than the floor; a version that is not one says nothing. */
-export function olderThan(version: string, floor: string): boolean {
-    const partsOf = (text: string) => /(\d+)\.(\d+)\.(\d+)/.exec(text)?.slice(1).map(Number) ?? null;
-    const installed = partsOf(version);
-    const minimum = partsOf(floor);
-
-    if (installed === null || minimum === null) {
-        return false;
-    }
-
-    for (let i = 0; i < 3; i++) {
-        const have = installed[i] ?? 0;
-        const need = minimum[i] ?? 0;
-
-        if (have !== need) {
-            return have < need;
-        }
-    }
-
-    return false;
-}
-
 export interface AcpUsageReport extends AcpTurnUsage {
     sessionId: string;
     cwd: string;
@@ -202,8 +182,9 @@ interface PromptState {
     steers: Array<() => void>;
     // The calls of the turn that have not ended, which may run long without an update.
     tools: Set<string>;
-    // The schema the turn answers in; every prompt of the turn carries it, since the last answer is the one that counts.
-    schema: ChatOutputSchema | null;
+    // The schema the turn answers in and how this process takes it; every prompt of the turn carries it, since the last
+    // answer is the one that counts.
+    asked: { schema: ChatOutputSchema; route: AcpSchemaRoute } | null;
 }
 
 // How long a reply the agent started by itself stays open after its `usage_update`. The agent's next step can follow a
@@ -507,7 +488,7 @@ class AcpBackend implements ChatBackend {
         }
 
         this.capabilities = capabilities;
-        this.schemas = this.schemaRoute(spoken, capabilities);
+        this.schemas = schemaRoute(spoken, capabilities, this.spec.outputSchemas);
         this.spec.onOutputSchemas?.(this.schemas !== null);
         this.spec.onAuth?.(capabilities.auth);
         this.mcpServers = this.reachableMcpServers(capabilities);
@@ -526,18 +507,6 @@ class AcpBackend implements ChatBackend {
         for (const params of this.early.splice(0)) {
             this.emitAll(this.protocol.update(this.sessionId, params));
         }
-    }
-
-    /* How this agent takes a schema with a prompt: as the protocol has it when it says so, else in the way its spec names. */
-    private schemaRoute(spoken: 1 | 2, { outputSchemas, version }: AcpAgentCapabilities): AcpSchemaRoute | null {
-        if (outputSchemas) {
-            return RESPONSE_FORMAT;
-        }
-
-        const own = this.spec.outputSchemas;
-
-        // An agent that does not know the field ignores it, so one that names no version is not trusted to have it.
-        return own === undefined || spoken !== 1 || version === null || olderThan(version, own.since) ? null : own.route;
     }
 
     /* A response that names a session's options, in the shape of version 1 whichever version the agent speaks. */
@@ -691,7 +660,9 @@ class AcpBackend implements ChatBackend {
             }
 
             const offered = this.capabilities?.authMethods ?? [];
-            const methodId = this.spec.authMethod === undefined ? soleAgentSignIn(this.capabilities?.auth ?? []) : this.spec.authMethod;
+            const { authMethod } = this.spec;
+            const picked = typeof authMethod === 'function' ? authMethod(this.launch.env) : authMethod;
+            const methodId = picked === undefined ? soleAgentSignIn(this.capabilities?.auth ?? []) : picked;
 
             const hint = this.spec.loginHint ? ` ${this.spec.loginHint}` : '';
 
@@ -975,14 +946,7 @@ class AcpBackend implements ChatBackend {
             return;
         }
 
-        const schema = input.outputSchema ?? null;
-
-        if (schema !== null && this.schemas === null) {
-            this.emitAll(this.protocol.abort(input.promptId, `${this.spec.name} cannot answer in a JSON Schema`));
-
-            return;
-        }
-
+        const asked = this.askedOf(input);
         const prompt = this.promptBlocks(input);
 
         const turn: PromptState = {
@@ -994,7 +958,7 @@ class AcpBackend implements ChatBackend {
             requests: 0,
             steers: [],
             tools: new Set(),
-            schema
+            asked
         };
 
         this.prompt = turn;
@@ -1003,10 +967,27 @@ class AcpBackend implements ChatBackend {
         void this.requestPrompt(transport, turn, prompt);
     }
 
+    /*
+     * The schema of a turn with the way this process takes it. A chat knows of the agent only what its latest process
+     * said, which may be a newer one than this. So the refusal is thrown as the chat's own, and the turn ends as one
+     * whose prompt never went out.
+     */
+    private askedOf({ outputSchema: schema }: TurnInput): PromptState['asked'] {
+        if (schema === undefined) {
+            return null;
+        }
+
+        if (this.schemas === null) {
+            throw new ChatError('output-schema-unsupported', `${this.spec.name} cannot answer in a JSON Schema`);
+        }
+
+        return { schema, route: this.schemas };
+    }
+
     /* One `session/prompt` of a turn. Its answer ends the turn unless a later request of the same turn still runs. */
     private requestPrompt(transport: JsonRpcTransport, turn: PromptState, prompt: unknown[]): Promise<unknown> {
         turn.requests += 1;
-        const fields = turn.schema === null ? {} : this.schemas?.fields(turn.schema);
+        const fields = turn.asked === null ? {} : turn.asked.route.fields(turn.asked.schema);
         const sent = transport.request('session/prompt', { sessionId: this.sessionId, prompt, ...fields }, { timeoutMs: null });
 
         sent.then(
@@ -1070,7 +1051,7 @@ class AcpBackend implements ChatBackend {
 
     /* The end of a prompt the agent answered, with what it says of the turn's schema. */
     private finishPrompt(result: unknown, turn: PromptState): BackendEvent[] {
-        const end = turn.schema === null || turn.cancelled ? null : (this.schemas?.read(result) ?? null);
+        const end = turn.asked === null || turn.cancelled ? null : turn.asked.route.read(result);
 
         if (end !== null && 'refused' in end) {
             return schemaRefused(this.protocol.abort(turn.promptId, end.refused));
@@ -1085,7 +1066,7 @@ class AcpBackend implements ChatBackend {
     private failPrompt(turn: PromptState, code: number | null, text: string, limit: ChatTurnLimit | null): BackendEvent[] {
         const events = this.protocol.abort(turn.promptId, turn.cancelled ? null : text, limit);
 
-        return turn.schema !== null && !turn.cancelled && refusesSchema(code, text) ? schemaRefused(events) : events;
+        return turn.asked !== null && !turn.cancelled && refusesSchema(code, text) ? schemaRefused(events) : events;
     }
 
     /*
@@ -1653,7 +1634,7 @@ class AcpBackend implements ChatBackend {
         }
 
         // The answer to a schema comes only with the response, so such a turn waits for it.
-        if (turn !== null && turn.started && turn.schema === null) {
+        if (turn !== null && turn.started && turn.asked === null) {
             this.closePrompt();
             const taskId = `held-prompt-${++this.releasedCount}`;
             const ref = this.protocol.runningAsyncCall;

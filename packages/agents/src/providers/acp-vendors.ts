@@ -1,15 +1,16 @@
 import { join } from 'node:path';
 import type { ProviderInstall } from '@adecore/agent-contracts';
-import { olderThan, type AcpClientInfo } from '../backends/acp-backend.ts';
+import type { AcpClientInfo } from '../backends/acp-backend.ts';
 import type { AcpModeMap } from '../backends/acp-protocol.ts';
 import { GROK_SCHEMAS } from '../backends/acp-structured-output.ts';
 import { antigravityPrint } from '../backends/antigravity-print.ts';
 import { copilotMcpAllowArgs, copilotMcpArgs } from '../backends/cli-mcp.ts';
+import { olderThan } from '../backends/version.ts';
 import type { SpawnChatProcess } from '../chat-process.ts';
 import { Listeners } from '../listeners.ts';
 import { runProcess } from '../run-process.ts';
 import type { AccountReading } from './accounts/status.ts';
-import { AdoptedSchema, adoptInto, replaceCapabilities, type AcpCatalogStore, type Adopted } from './acp-agent-state.ts';
+import { AdoptedSchema, adoptInto, type AcpCatalogStore, type Adopted } from './acp-agent-state.ts';
 import { createAcpProvider, type AcpProviderSpec } from './acp-provider.ts';
 import antigravityModels from './antigravity-models.json' with { type: 'json' };
 import { ModelCatalog } from './catalog.ts';
@@ -110,6 +111,7 @@ const GROK_SPEC: VendorSpec = {
     args: ['--no-auto-update', 'agent', 'stdio'],
     model: agentModel,
     modes: GROK_MODES,
+    authMethod: grokAuthMethod,
     loginHint: 'Run `grok login` in a terminal, or set `XAI_API_KEY`.',
     capabilities: { terminal: true, hooks: true, steer: true },
     steer: 'interject',
@@ -272,34 +274,11 @@ export function adoptGrokModels(catalog: ModelCatalog, store: AcpCatalogStore | 
 export function createGrokProvider(options: AcpVendorOptions = {}): ChatProvider {
     const catalog = shippedAgentCatalog('grok');
     const listeners = new Listeners();
-    const byLogin = new Map<string, ChatProvider>();
-
-    const learned = (source: ChatProvider): void => {
-        if (source !== listed) {
-            replaceCapabilities(listed.capabilities, source.capabilities);
-        }
-
-        listeners.notify();
-    };
-
-    const forLogin = (authMethod: string): ChatProvider => {
-        const known = byLogin.get(authMethod);
-
-        if (known !== undefined) {
-            return known;
-        }
-
-        const provider = createAcpProvider({ ...GROK_SPEC, catalog, authMethod, ...hostSpec(options) });
-        provider.onChange?.(() => learned(provider));
-        byLogin.set(authMethod, provider);
-
-        return provider;
-    };
-
-    const listed = forLogin(grokAuthMethod({}));
+    const provider = createAcpProvider({ ...GROK_SPEC, catalog, ...hostSpec(options) });
+    provider.onChange?.(() => listeners.notify());
 
     return {
-        ...listed,
+        ...provider,
         onChange: (listener) => listeners.add(listener),
         askAccount: async (command, env): Promise<AccountReading> => {
             const listed = await askGrokModels(command, env);
@@ -310,8 +289,7 @@ export function createGrokProvider(options: AcpVendorOptions = {}): ChatProvider
             }
 
             return { signedIn: listed.signedIn, email: null, plan: null, organization: null };
-        },
-        createBackend: (backendLaunch, host) => forLogin(grokAuthMethod(backendLaunch.env)).createBackend(backendLaunch, host)
+        }
     };
 }
 

@@ -1,7 +1,7 @@
 import type { RuntimeMode } from '@adecore/agent-contracts';
 import { isRecord } from '@adecore/utils/record';
-import { olderThan } from './acp-backend.ts';
 import { INTERNAL_ERROR, INVALID_PARAMS, promptText, type AcpPrintEnd, type AcpPrintMode } from './acp-print.ts';
+import { olderThan } from './version.ts';
 
 /*
  * Antigravity's print mode, as agy 1.6.5 ran it. It keeps its conversations where `agy acp` finds them, ends cleanly on a

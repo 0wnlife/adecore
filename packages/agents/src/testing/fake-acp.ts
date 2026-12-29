@@ -61,7 +61,7 @@ export interface FakeAcpOptions {
     // Takes a JSON Schema with a prompt: `announced` by the proposal of the protocol, `grok` in the `_meta` Grok reads
     // without a word in `initialize`. Absent ignores one, as an agent does that knows no such field.
     outputSchemas?: 'announced' | 'grok';
-    // The version `initialize` names in its `_meta` with no `agentInfo` beside it, as Grok does.
+    // The version `initialize` names in its `_meta`, as Grok does; `agentInfo` stays away then unless `version` is set too.
     metaVersion?: string;
 }
 
@@ -472,9 +472,10 @@ export function fakeAcpWith(options: FakeAcpOptions): FakeCli {
                             }
                         },
                         authMethods: [...(options.authMethod === undefined ? [] : [{ id: options.authMethod, name: 'Sign in' }]), ...(options.signIns ?? [])],
-                        ...(options.metaVersion === undefined
+                        ...(options.metaVersion === undefined || options.version !== undefined
                             ? { agentInfo: { name: 'fake-acp', title: 'Fake ACP', version: options.version ?? '0.0.1' } }
-                            : { _meta: { agentVersion: options.metaVersion } })
+                            : {}),
+                        ...(options.metaVersion === undefined ? {} : { _meta: { agentVersion: options.metaVersion } })
                     });
 
                     return;
