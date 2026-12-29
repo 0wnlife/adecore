@@ -124,6 +124,8 @@ interface AcpAgentStateOptions {
     catalog: ModelCatalog;
     adoptModels: boolean;
     store: AcpCatalogStore | null;
+    // Whether the agent answers in a schema in its print mode, one process per schema, where it takes none over ACP.
+    prints?: boolean;
     // The capabilities the provider reports before what the agent said is laid over them.
     base: ProviderCapabilities;
     // What the host set itself, which wins over what the agent said.
@@ -298,7 +300,8 @@ export class AcpAgentState {
             ...(this.reportsContext ? { reportsContextWindow: true } : {}),
             ...(commands.includes('compact') ? { compaction: 'prompt' as const } : {}),
             ...(commands.includes('goal') ? { goals: 'command' as const } : {}),
-            ...(this.outputSchemas === true ? { structuredOutput: 'turn' as const } : {})
+            ...(this.outputSchemas === true ? { structuredOutput: 'turn' as const } : {}),
+            ...(this.outputSchemas === false && this.options.prints === true ? { structuredOutput: 'session' as const } : {})
         };
     }
 

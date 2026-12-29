@@ -55,6 +55,7 @@ Put it in the `ProviderRegistry` beside the others. A `kind` is any name the hos
 | `daemonFlag` | The key of a command's input that marks one the agent runs on past its turn. See [Turns the agent opens](#turns-the-agent-opens). |
 | `minVersion` | The oldest `x.y.z` the agent may name in `initialize.agentInfo.version`, with the `updateHint` an older one fails the start with. A version that is not `x.y.z` passes. |
 | `outputSchemas` | The agent's own way to take a JSON Schema, for one that announces none, with the oldest version that has it. See [Structured output](#structured-output). |
+| `print` | The agent's print mode (`-p`), for a turn in a JSON Schema on an agent that takes none over ACP (`AcpPrintMode`). See [The print mode](#the-print-mode). |
 | `onOutputSchemas(takes)` | Whether a prompt may carry a JSON Schema, each time the agent starts. |
 | `onContextReport()` | Called once per process, at the first `usage_update` that names the context window. |
 | `capabilities` | Overrides on top of the ACP defaults and what the agent showed (see [Capabilities](#capabilities)). |
@@ -213,7 +214,7 @@ A reading carries no email or plan.
 
 ## Structured output
 
-A turn with an [`outputSchema`](/agents/chats#structured-output) needs a field for the schema on the prompt and a place for the answer. No released version of the protocol has either. The backend knows two ways, and looks for them in this order once the agent answered `initialize`:
+A turn with an [`outputSchema`](/agents/chats#structured-output) needs a field for the schema on the prompt and a place for the answer. No released version of the protocol has either. The backend knows two ways over ACP, and looks for them in this order once the agent answered `initialize`:
 
 | Way | When | On the prompt | The answer |
 | --- | --- | --- | --- |
@@ -222,11 +223,35 @@ A turn with an [`outputSchema`](/agents/chats#structured-output) needs a field f
 
 The first is [a proposal](https://github.com/agentclientprotocol/agent-client-protocol/pull/3114) that is not accepted, so its names may still change. No agent is known to follow it yet.
 
-Any other agent takes no schema. An agent ignores a field it does not know without a word, so nothing is sent on a guess: an agent that announces nothing, an older Grok and one that names no version are all refused. The backend does not ask for JSON in the prompt instead.
+Any other agent takes no schema over ACP, and a spec with a [`print`](#the-print-mode) mode runs the turn in that instead. Without one the turn is refused. An agent ignores a field it does not know without a word, so nothing is sent on a guess: an agent that announces nothing, an older Grok and one that names no version all count as taking none. The backend does not ask for JSON in the prompt instead.
 
-An agent says what it takes only when a process of it starts. Until the first one did, `structuredOutputKnown()` is `false`, and a message with a schema starts the agent to find out. After that `capabilities.structuredOutput` is `turn` or absent, and `onOutputSchemas(takes)` tells the host with each start. Nothing of this is kept in `catalogStore`, since an updated agent may answer otherwise.
+An agent says what it takes only when a process of it starts. Until the first one did, `structuredOutputKnown()` is `false`, and a message with a schema starts the agent to find out. After that `capabilities.structuredOutput` is `turn`, `session` for an agent with a print mode, or absent, and `onOutputSchemas(takes)` tells the host with each start. Nothing of this is kept in `catalogStore`, since an updated agent may answer otherwise.
 
 A prompt refused with `-32602` (invalid params) ends the turn with `output-schema-refused` when the message of that error is about the schema, and as any failed turn when it is not. So does a schema Grok says it cannot use. A message that steers the turn with `steer: 'prompt'` carries the schema too.
+
+### The print mode
+
+Some agents answer in a schema only in a single run from the command line. A workflow step can use those too: the backend sends the same `session/prompt` with its `responseFormat`, and a stand-in for the agent's process turns it into one run of the print mode and gives back a `stopReason` and an `output`. The rest of the backend does not know which way a turn went.
+
+| Agent | `print` | Checked |
+| --- | --- | --- |
+| Antigravity | Built in | agy 1.6.5, against a fake model |
+| Qwen Code | `QWEN_PRINT`, for a spec of your own | Read in the source of 0.34.0, never run |
+
+An `AcpPrintMode` has one function. `run(request)` gets an `AcpPrintRequest` in ACP's own words: the folders, the session to go on in, the `prompt` blocks (`promptText` gives their text), the `responseFormat`, the model, the effort and the runtime mode. It answers an `AcpPrintRun`:
+
+- `args`, `stdin` and `env` start the run. Put the prompt on stdin, since other users of the machine can read a command line.
+- `notes` are warnings for the thread, such as rights the run goes without.
+- `line(line)` reads one line of output and returns the ACP session updates it stands for.
+- `end(exit)` gets an `AcpPrintExit` and returns an `AcpPrintEnd`: the `response` or the `error`, and the `sessionId` the run was in.
+
+What to know of a run:
+
+- **Session.** It goes on in the chat's session, and the next turn without a schema goes on after it over ACP. Two processes never run in one session. The ACP process ends before a run starts, so a message with a schema waits for work in the background, as with every provider that says `session`. A message sent during a run waits for the next turn.
+- **Rights.** Nobody can be asked during a run, so a call that would ask is denied. Antigravity edits inside the folders of the chat in `auto-accept-edits` and `auto` from agy 1.6.5 on, and runs as `supervised` on an older one. Qwen Code runs as `supervised` in both. A note says what a run went without.
+- **MCP servers.** A run gets none of the launch's `mcpServers`, since these print modes take them only from a file or the command line, where others could read their tokens. A warning in the thread names the servers. Do not give such an agent a step that needs one.
+- **Schema.** Both agents take it on their command line, so other users of the machine can read it there.
+- **Stop.** The run gets a SIGTERM, then a SIGKILL, and the turn ends as `aborted`.
 
 ## What it leaves out
 

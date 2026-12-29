@@ -3,6 +3,7 @@ import type { ProviderInstall } from '@adecore/agent-contracts';
 import { olderThan, type AcpClientInfo } from '../backends/acp-backend.ts';
 import type { AcpModeMap } from '../backends/acp-protocol.ts';
 import { GROK_SCHEMAS } from '../backends/acp-structured-output.ts';
+import { antigravityPrint } from '../backends/antigravity-print.ts';
 import { copilotMcpAllowArgs, copilotMcpArgs } from '../backends/cli-mcp.ts';
 import type { SpawnChatProcess } from '../chat-process.ts';
 import { Listeners } from '../listeners.ts';
@@ -483,8 +484,11 @@ export function antigravityUsageDirectory(home: string): string {
  * the version probe found older than the floor offers no chat and starts none.
  */
 export function createAntigravityProvider(options: AntigravityProviderOptions = {}): ChatProvider {
+    let version: string | null = null;
+
     const base = createAcpProvider({
         ...ANTIGRAVITY_SPEC,
+        print: antigravityPrint(() => version),
         home: { ...ANTIGRAVITY_HOME, apart: antigravityApart(options.defaultHome) },
         // With every account apart no browser opens, so only the command signs one in.
         ...(options.defaultHome === undefined ? {} : { install: { ...ANTIGRAVITY_INSTALL, signIn: [{ kind: 'command', command: ANTIGRAVITY_LOGIN }] } }),
@@ -493,7 +497,6 @@ export function createAntigravityProvider(options: AntigravityProviderOptions = 
         ...(options.usageLog === undefined ? {} : { usageLog: options.usageLog })
     });
 
-    let version: string | null = null;
     const tooOld = (): boolean => version !== null && olderThan(version, ANTIGRAVITY_MIN_VERSION);
 
     return {

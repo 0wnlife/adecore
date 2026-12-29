@@ -1,0 +1,139 @@
+import { expect, test } from 'bun:test';
+import type { RuntimeMode } from '@adecore/agent-contracts';
+import type { AcpPrintEnd, AcpPrintRequest } from './acp-print.ts';
+import { antigravityPrint } from './antigravity-print.ts';
+
+const REQUEST: AcpPrintRequest = {
+    cwd: '/work',
+    additionalDirectories: [],
+    sessionId: null,
+    prompt: [{ type: 'text', text: 'count' }],
+    responseFormat: { type: 'jsonSchema', schema: { type: 'object' } },
+    model: null,
+    effort: null,
+    runtimeMode: 'supervised'
+};
+
+function run(request: Partial<AcpPrintRequest> = {}, version: string | null = '1.6.5') {
+    return antigravityPrint(() => version).run({ ...REQUEST, ...request });
+}
+
+/* What agy 1.6.5 wrote for a run of one answer that continued a conversation; its result counts the run before it too. */
+const RESUMED = [
+    { event: 'init', conversation_id: 'c1', init: { cwd: '/work', tools: [], permission_mode: 'request-review' } },
+    { event: 'step_update', step_update: { conversation_id: 'c1', step_index: 3, state: 'DONE', step_type: 'user_input' } },
+    {
+        event: 'step_update',
+        step_update: {
+            conversation_id: 'c1',
+            step_index: 5,
+            state: 'DONE',
+            step_type: 'agent_response',
+            text_delta: '{"count":7}\n',
+            usage: { input_tokens: 1, output_tokens: 1, thinking_tokens: 0, cache_read_tokens: 0, total_tokens: 2 }
+        }
+    },
+    {
+        event: 'result',
+        result: {
+            conversation_id: 'c1',
+            status: 'SUCCESS',
+            response: '{"count":7}\n',
+            num_turns: 2,
+            structured_output: { count: 7 },
+            usage: { input_tokens: 2, output_tokens: 2, thinking_tokens: 0, cache_read_tokens: 0, total_tokens: 4 }
+        }
+    }
+];
+
+function play(frames: readonly object[], exit: { exitCode: number | null; stderr: string | null } = { exitCode: 0, stderr: null }) {
+    const made = run();
+    const updates = frames.flatMap((frame) => made.line(JSON.stringify(frame)));
+
+    return { updates, end: made.end(exit) };
+}
+
+function ended(result: object): AcpPrintEnd {
+    return play([{ event: 'result', result }]).end;
+}
+
+test('the prompt goes over stdin, and the rest of the request on the command line', () => {
+    const made = run({ sessionId: 'c1', model: 'gemini', effort: 'high', additionalDirectories: ['/shared'] });
+
+    expect(made.stdin).toBe('{"event":"user","message":{"content":"count"}}\n');
+    expect(made.args).toEqual([
+        '--json-schema={"type":"object"}',
+        '--input-format=stream-json',
+        '--output-format=stream-json',
+        '--settings={"agentMode":"","toolPermission":"request-review"}',
+        '--model=gemini',
+        '--effort=high',
+        '--conversation=c1',
+        '--add-dir=/shared'
+    ]);
+});
+
+test('a run may edit without asking only on an agy whose edits stay in its folders', () => {
+    const rights = (runtimeMode: RuntimeMode, version: string | null) => {
+        const { args, notes } = run({ runtimeMode }, version);
+
+        return [args.includes('--mode=accept-edits'), args.includes('--dangerously-skip-permissions'), notes?.[0]?.split(' that ')[0]];
+    };
+
+    for (const mode of ['auto-accept-edits', 'auto'] as const) {
+        expect(rights(mode, '1.6.5')).toEqual([true, false, 'Ran without the commands']);
+        expect(rights(mode, '1.6.2')).toEqual([false, false, 'Ran without the edits and commands']);
+        expect(rights(mode, null)).toEqual([false, false, 'Ran without the edits and commands']);
+        expect(rights(mode, 'unknown')).toEqual([false, false, 'Ran without the edits and commands']);
+    }
+
+    expect(rights('supervised', '1.6.5')).toEqual([false, false, undefined]);
+    expect(rights('full-access', null)).toEqual([false, true, undefined]);
+});
+
+test('a run answers with its result, and counts only its own tokens', () => {
+    const { updates, end } = play(RESUMED);
+
+    expect(updates).toEqual([{ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '{"count":7}\n' } }]);
+    expect(end).toEqual({
+        sessionId: 'c1',
+        response: {
+            stopReason: 'end_turn',
+            output: { count: 7 },
+            usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2, cachedReadTokens: 0, thoughtTokens: 0 }
+        }
+    });
+});
+
+test('a denied tool ends as failed, and a run without an answer says so', () => {
+    const step = { conversation_id: 'c1', step_index: 2, step_type: 'tool', tool_name: 'run_command' };
+    const info = { name: 'run_command', parameters: { CommandLine: 'touch it' } };
+
+    const { updates, end } = play([
+        { event: 'step_update', step_update: { ...step, state: 'ACTIVE', tool_info: info } },
+        { event: 'step_update', step_update: { ...step, state: 'ERROR', tool_info: { ...info, error: { type: 'TOOL_ERROR', message: 'denied' } } } },
+        { event: 'result', result: { conversation_id: 'c1', status: 'SUCCESS', response: '', denied_actions: [{ action: 'command' }] } }
+    ]);
+
+    expect(updates).toMatchObject([
+        { sessionUpdate: 'tool_call', toolCallId: 'c1-2', name: 'run_command', status: 'in_progress' },
+        { sessionUpdate: 'tool_call_update', toolCallId: 'c1-2', status: 'failed' }
+    ]);
+
+    expect(end).toMatchObject({ sessionId: 'c1', response: { stopReason: 'end_turn' } });
+    expect('response' in end && 'output' in end.response).toBe(false);
+});
+
+test('a run that failed says why, and a schema agy turned down is told apart', () => {
+    expect(ended({ conversation_id: 'c1', status: 'ERROR', error: 'interrupted' })).toEqual({
+        sessionId: 'c1',
+        error: { code: -32603, message: 'interrupted' }
+    });
+    expect(ended({ conversation_id: '', status: 'ERROR', error: 'invalid model selection' })).toEqual({
+        error: { code: -32603, message: 'invalid model selection' }
+    });
+
+    const refusal = 'Error: invalid --json-schema: schema root "type" must be "object", got string';
+    expect(play([], { exitCode: 1, stderr: refusal }).end).toEqual({ error: { code: -32602, message: refusal } });
+    expect(play([], { exitCode: 1, stderr: null }).end).toEqual({ error: { code: -32603, message: 'agy ended with code 1 and no answer' } });
+});

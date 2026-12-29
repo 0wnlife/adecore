@@ -2,6 +2,8 @@
 export { type AcpCatalogStore } from './acp-agent-state.ts';
 export { createApiChatProvider } from './api-chat-provider.ts';
 export { createAcpProvider } from './acp-provider.ts';
+export { type AcpPrintEnd, type AcpPrintExit, type AcpPrintMode, type AcpPrintRequest, type AcpPrintRun, promptText } from '../backends/acp-print.ts';
+export { QWEN_PRINT } from '../backends/qwen-print.ts';
 export {
     type AcpVendorOptions,
     agentDefaultCatalog,
