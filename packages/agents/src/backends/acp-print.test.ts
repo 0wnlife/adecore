@@ -148,6 +148,26 @@ test('a plain turn on a process started for a schema whose session is gone ends 
     await backend.dispose();
 });
 
+test('a compact on a process started for a schema goes to the agent over ACP', async () => {
+    const { backend, requests, events, until } = backendWith({ acp: { commands: ['compact'] }, launch: { outputSchema: COUNT.outputSchema! } });
+    await backend.start();
+    backend.compact();
+    await until('turn.done');
+    expect(events.at(-1)).toMatchObject({ state: 'done', replaceProcess: true });
+    expect(events.some((event) => event.type === 'note' && event.text.includes('cannot compact'))).toBe(false);
+    expect(requests).toEqual([]);
+    await backend.dispose();
+});
+
+test('a compact on a process started for a schema whose session is gone says that nothing is left to compact', async () => {
+    const { backend, events, until } = backendWith({ launch: { resume: 'gone', outputSchema: COUNT.outputSchema! } });
+    await backend.start();
+    backend.compact();
+    await until('turn.done');
+    expect(events.at(-1)).toMatchObject({ state: 'error', replaceProcess: true, error: expect.stringContaining('nothing to compact') });
+    await backend.dispose();
+});
+
 test('a stop ends the turn at once while the ACP process starts for it', async () => {
     let starting!: () => void;
     const started = new Promise<void>((resolve) => (starting = resolve));
@@ -172,6 +192,15 @@ test('a stop while the ACP process leaves keeps the run from starting', async ()
     expect(requests).toEqual([]);
     expect(events.some((event) => event.type === 'turn.done')).toBe(false);
     expect(backend.running).toBe(false);
+});
+
+test('a host that disposes the backend after a stop hears of no exit', async () => {
+    const { backend, events } = backendWith();
+    await backend.start();
+    backend.sendTurn(COUNT);
+    backend.stop();
+    await backend.dispose();
+    expect(events.some((event) => event.type === 'exit')).toBe(false);
 });
 
 test('a backend that is disposed while the ACP process leaves is gone, and starts nothing', async () => {

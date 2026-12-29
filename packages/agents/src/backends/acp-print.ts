@@ -1,5 +1,5 @@
 import { errorText } from '../error-text.ts';
-import { createAcpBackend, reportAcpUsage, type AcpAgentSpec } from './acp-backend.ts';
+import { createAcpBackend, reportAcpUsage, stopsTasks, type AcpAgentSpec } from './acp-backend.ts';
 import { printingAgent } from './acp-print-agent.ts';
 import type { AcpPrintMode } from './acp-print-mode.ts';
 import type { ApprovalDecision, BackendChange, BackendEvent, BackendHost, BackendInterrupt, BackendLaunch, ChatBackend, TurnInput } from './backend.ts';
@@ -45,7 +45,14 @@ interface Printing {
     session: Extract<BackendEvent, { type: 'session' }> | null;
 }
 
-type PrintState = OnAgent | Moving | Printing | { on: 'gone'; leaving: Promise<void> };
+interface Gone {
+    on: 'gone';
+    leaving: Promise<void>;
+    // Whether the host still waits for an `exit`: after a stop, until it disposes the backend.
+    tellsExit: boolean;
+}
+
+type PrintState = OnAgent | Moving | Printing | Gone;
 
 /*
  * The backend of an agent that speaks ACP and answers in a schema only in its print mode. A chat runs on the agent's ACP
@@ -87,7 +94,7 @@ class AcpPrintBackend implements ChatBackend {
             this.steerTurn = (input) => (this.state.on === 'agent' ? this.state.backend.steerTurn!(input) : Promise.resolve(false));
         }
 
-        if (spec.daemonFlag !== undefined && spec.cancelsIdle === true) {
+        if (stopsTasks(spec)) {
             this.stopTask = (taskId) => this.backend?.stopTask?.(taskId);
         }
     }
@@ -353,10 +360,10 @@ class AcpPrintBackend implements ChatBackend {
     /*
      * Ends the process there is and gives the turn to the other kind: one with a schema to the print mode, one without to the
      * agent over ACP. A host replaces the process itself as long as it knows that the agent prints, but that follows the
-     * last process of any chat.
+     * last process of any chat. No input is a compact, which only the agent over ACP can do.
      */
-    private async move(from: ChatBackend, input: TurnInput): Promise<void> {
-        const moving: Moving = { on: 'moving', leaving: from.dispose(), next: null, promptId: input.promptId };
+    private async move(from: ChatBackend, input: TurnInput | null): Promise<void> {
+        const moving: Moving = { on: 'moving', leaving: from.dispose(), next: null, promptId: input?.promptId };
         this.state = moving;
 
         try {
@@ -368,7 +375,7 @@ class AcpPrintBackend implements ChatBackend {
             }
 
             const resumed = this.sessionId;
-            const next = input.outputSchema === undefined ? this.onAgent(true) : this.onRuns(true);
+            const next = input?.outputSchema === undefined ? this.onAgent(true) : this.onRuns(true);
             moving.next = next;
             await next.backend.start();
 
@@ -378,18 +385,24 @@ class AcpPrintBackend implements ChatBackend {
 
             this.state = next;
 
-            if (next.on === 'printing') {
+            if (input !== null && next.on === 'printing') {
                 this.print(next, input);
             } else if (resumed !== null && this.sessionId === null) {
                 // The host reads the conversation to the new session with its next message; this one is already on its way.
-                this.endUnsent(input.promptId, 'error', this.lostText());
-            } else {
+                this.endUnsent(
+                    input?.promptId,
+                    'error',
+                    input === null ? `${this.spec.name} could not continue its session, so there is nothing to compact.` : this.lostText()
+                );
+            } else if (input === null) {
+                next.backend.compact();
+            } else if (next.on === 'agent') {
                 this.tell(next, input);
             }
         } catch (error) {
             if (!this.gone) {
                 void this.dispose();
-                this.endUnsent(input.promptId, 'error', errorText(error));
+                this.endUnsent(input?.promptId, 'error', errorText(error));
             }
         }
     }
@@ -407,8 +420,12 @@ class AcpPrintBackend implements ChatBackend {
     }
 
     compact(): void {
-        // Says nothing to a new session that a later run could go on from, so that one stays unused.
-        this.backend?.compact();
+        if (this.state.on === 'printing') {
+            void this.move(this.state.backend, null);
+        } else {
+            // Says nothing to a new session that a later run could go on from, so that one stays unused.
+            this.backend?.compact();
+        }
     }
 
     async reconfigure(change: BackendChange): Promise<boolean> {
@@ -451,31 +468,34 @@ class AcpPrintBackend implements ChatBackend {
             return;
         }
 
-        const left = this.dispose();
-        const { state } = this;
-
-        void left.then(() => {
-            // A host that disposed this backend since hears no more of it.
-            if (this.state === state) {
+        void this.leave(true).then((gone) => {
+            if (gone.tellsExit) {
                 this.host.onEvent({ type: 'exit', exitCode: 0 });
             }
         });
     }
 
     async dispose(): Promise<void> {
+        await this.leave(false);
+    }
+
+    private async leave(tellsExit: boolean): Promise<Gone> {
         const { state } = this;
 
-        if (state.on === 'agent' || state.on === 'printing') {
-            this.state = { on: 'gone', leaving: state.backend.dispose() };
-        } else if (state.on === 'gone') {
-            this.state = { ...state };
-        } else {
-            this.state = { on: 'gone', leaving: Promise.all([state.leaving, state.next?.backend.dispose()]).then(() => undefined) };
+        if (state.on === 'gone') {
+            state.tellsExit = tellsExit;
+            await state.leaving;
+
+            return state;
         }
 
-        if (this.state.on === 'gone') {
-            await this.state.leaving;
-        }
+        const leaving = state.on === 'moving' ? Promise.all([state.leaving, state.next?.backend.dispose()]).then(() => undefined) : state.backend.dispose();
+
+        const gone: Gone = { on: 'gone', leaving, tellsExit };
+        this.state = gone;
+        await leaving;
+
+        return gone;
     }
 }
 

@@ -185,6 +185,11 @@ export function reportAcpUsage(
     }
 }
 
+/* Whether the agent's own work in the background can be stopped one task at a time. */
+export function stopsTasks({ daemonFlag, cancelsIdle }: Pick<AcpAgentSpec, 'daemonFlag' | 'cancelsIdle'>): boolean {
+    return daemonFlag !== undefined && cancelsIdle === true;
+}
+
 // What `initialize` and a session request may take; a prompt and a login wait for as long as the agent runs.
 const REQUEST_TIMEOUT_MS = 60_000;
 
@@ -401,7 +406,7 @@ class AcpBackend implements ChatBackend {
             this.steerTurn = (input) => this.steerPrompt(input);
         }
 
-        if (spec.daemonFlag !== undefined && spec.cancelsIdle === true) {
+        if (stopsTasks(spec)) {
             this.stopTask = (taskId) => this.stopDaemon(taskId);
         }
     }
