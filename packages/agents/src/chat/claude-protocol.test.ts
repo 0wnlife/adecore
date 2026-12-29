@@ -2343,6 +2343,26 @@ describe('the answer of a turn in a schema', () => {
         expect(doneOf(protocol, { subtype: 'success' })).not.toHaveProperty('answer');
     });
 
+    test('is the same when the host follows the inputs of calls, which hears it written as the input of that tool', () => {
+        const protocol = new ClaudeProtocol(null, () => 0, null, true);
+        const stream = (event: Record<string, unknown>) => ({ type: 'stream_event', parent_tool_use_id: null, event });
+        const written = [
+            stream({ type: 'message_start', message: { id: 'message-first' } }),
+            stream({ type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'first', name: 'StructuredOutput', input: {} } }),
+            stream({ type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: '{"count":1}' } }),
+            stream({ type: 'content_block_stop', index: 0 })
+        ].flatMap((frame) => protocol.handle(frame));
+
+        expect(written.filter((event) => event.type.startsWith('input.'))).toEqual([
+            { type: 'input.started', ref: 'first', name: 'StructuredOutput' },
+            { type: 'input.delta', ref: 'first', text: '{"count":1}' },
+            { type: 'input.ended', ref: 'first', complete: true }
+        ]);
+
+        protocol.handle(call('first', { count: 1 }));
+        expect(doneOf(protocol, { subtype: 'success', structured_output: { count: 1 } })).toMatchObject({ state: 'done', answer: { value: { count: 1 } } });
+    });
+
     test('is the last call the CLI turned down when it ended without one, and the turn did not fail', () => {
         const protocol = new ClaudeProtocol(null, () => 0);
         protocol.handle(call('first', { count: 'one' }));
