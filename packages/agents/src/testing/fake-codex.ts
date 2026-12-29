@@ -88,6 +88,7 @@ const REFUSED_SCHEMA_BODY = JSON.stringify({
         message: "Invalid schema for response_format 'codex_output_schema': 'required' has to list every key in properties.",
         param: 'text.format.schema'
     },
+    headers: { 'x-codex-turn-state': 'opaque' },
     status: 400
 });
 
@@ -303,15 +304,26 @@ export function fakeCodexWith(options: FakeCodexOptions): FakeCli {
             completed(user);
 
             if (leavesPropertyOut(params.outputSchema)) {
+                notify('error', {
+                    threadId,
+                    turnId,
+                    willRetry: false,
+                    error: { message: REFUSED_SCHEMA_BODY, codexErrorInfo: 'other', additionalDetails: null }
+                });
                 turnCompleted('failed', REFUSED_SCHEMA_BODY, 'other');
 
                 return;
             }
 
-            // With a schema the final message is the answer and nothing around it.
+            // With a schema the final message is the answer and nothing around it; `answer:` alone ends without one.
             if (text.startsWith('answer:') && typeof params.outputSchema === 'object') {
+                const answer = text.slice('answer:'.length).trim();
                 agentMessage('looking into it', 'commentary');
-                agentMessage(text.slice('answer:'.length).trim());
+
+                if (answer !== '') {
+                    agentMessage(answer);
+                }
+
                 turnCompleted('completed');
 
                 return;

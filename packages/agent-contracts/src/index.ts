@@ -168,6 +168,7 @@ export {
     type ChatCompactionItem,
     type ChatSecretItem,
     type ChatUnknownItem,
+    type ChatUnknownStructuredOutput,
     ChatEventSchema,
     type ChatEvent,
     type ChatUnknownEvent,
