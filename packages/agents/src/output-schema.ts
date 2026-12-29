@@ -1,5 +1,6 @@
-import type { ChatOutputSchema, ChatStructuredOutput } from '@adecore/agent-contracts';
+import { clipText, type ChatOutputSchema, type ChatStructuredOutput } from '@adecore/agent-contracts';
 import { isRecord } from '@adecore/utils/record';
+import { isHighSurrogate, isLowSurrogate } from '@adecore/utils/text';
 import { errorText } from './error-text.ts';
 
 /*
@@ -24,7 +25,7 @@ const MAX_NESTED_CHECKS = 4096;
 // An answer stays on its turn, which the host writes to disk and sends to every client that has the chat open.
 const MAX_ANSWER_BYTES = 1024 * 1024;
 const MAX_ERRORS = 20;
-export const MAX_ERROR_LENGTH = 500;
+const MAX_ERROR_LENGTH = 500;
 
 const TYPES = ['object', 'array', 'string', 'number', 'integer', 'boolean', 'null'] as const;
 type JsonType = (typeof TYPES)[number];
@@ -275,16 +276,13 @@ export function outputSchemaProblem(schema: unknown): string | null {
     return 'problem' in read ? read.problem : null;
 }
 
-const isHighSurrogate = (unit: number): boolean => unit >= 0xd800 && unit <= 0xdbff;
-const isLowSurrogate = (unit: number): boolean => unit >= 0xdc00 && unit <= 0xdfff;
-
 function typeOf(value: unknown): string {
     return value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value;
 }
 
-/* A name as an error quotes it. The answer picks it, so it can be most of a megabyte, of which an error shows little. */
-function quoted(name: string | number): string {
-    return String(name).slice(0, MAX_ERROR_LENGTH);
+/* As much of a text as an error holds, without half a character at its end. Of a megabyte only the start is looked at. */
+export function clipped(text: string): string {
+    return clipText(text.slice(0, MAX_ERROR_LENGTH * 2), MAX_ERROR_LENGTH);
 }
 
 /* Where a value sits in the answer, written out only for an error that is kept. */
@@ -297,7 +295,7 @@ function pointer(place: Place | null): string {
     const names: string[] = [];
 
     for (let at = place; at !== null; at = at.parent) {
-        names.unshift(token(quoted(at.name)));
+        names.unshift(token(clipped(String(at.name))));
     }
 
     return `/${names.join('/')}`;
@@ -317,7 +315,7 @@ class Failures {
         this.any = true;
 
         if (this.texts.length < this.room) {
-            this.texts.push(`${pointer(place)}: ${text()}`.slice(0, MAX_ERROR_LENGTH));
+            this.texts.push(clipped(`${pointer(place)}: ${text()}`));
         }
     }
 }
@@ -541,7 +539,7 @@ class Check {
             }
 
             if (propertyNames !== undefined && !this.passes(propertyNames, name, 0, nested + 1)) {
-                failures.add(at, () => `must not have a property named "${quoted(name)}"`);
+                failures.add(at, () => `must not have a property named "${clipped(name)}"`);
             }
         }
     }
@@ -650,28 +648,37 @@ function holdsValues(value: unknown): value is object {
     return typeof value === 'object' && value !== null;
 }
 
-function nestsTooDeep(answer: unknown): boolean {
+/*
+ * Why an answer cannot be written as the JSON it was: one that nests deep enough cannot be written at all, and would keep
+ * the whole chat from being saved. `1e999` is read as Infinity, which is written as null.
+ */
+function writingProblem(answer: unknown): string | null {
     // One level at a time, since the answer can nest deeper than a function can call itself.
-    let level = [answer].filter(holdsValues);
+    let level: unknown[] = [answer];
 
     for (let depth = 0; level.length > 0; depth++) {
-        if (depth >= MAX_VALUE_DEPTH) {
-            return true;
+        if (level.some((value) => typeof value === 'number' && !Number.isFinite(value))) {
+            return '/: holds a number that is not finite';
         }
 
-        level = level.flatMap((value) => (Array.isArray(value) ? value : Object.values(value)).filter(holdsValues));
+        const holders = level.filter(holdsValues);
+
+        if (depth >= MAX_VALUE_DEPTH && holders.length > 0) {
+            return `/: nests deeper than ${MAX_VALUE_DEPTH} values`;
+        }
+
+        level = holders.flatMap((value): unknown[] => (Array.isArray(value) ? value : Object.values(value)));
     }
 
-    return false;
+    return null;
 }
 
-/*
- * Why an answer cannot stay on its turn, whatever its schema says of it: one that nests deep enough cannot be written as
- * JSON at all, and would keep the whole chat from being saved.
- */
+/* Why an answer cannot stay on its turn, whatever its schema says of it. */
 function keepingProblem(value: unknown): string | null {
-    if (nestsTooDeep(value)) {
-        return `/: nests deeper than ${MAX_VALUE_DEPTH} values`;
+    const problem = writingProblem(value);
+
+    if (problem !== null) {
+        return problem;
     }
 
     return Buffer.byteLength(JSON.stringify(value) ?? '') > MAX_ANSWER_BYTES ? `/: is larger than ${MAX_ANSWER_BYTES / 1024 / 1024} MiB` : null;
@@ -687,7 +694,7 @@ export function structuredOutputOf(schema: ChatOutputSchema, answer: BackendAnsw
 
     if ('errors' in answer) {
         // A CLI can quote the answer in what it says of it, so its words are held to the same size as those of the check.
-        const errors = answer.errors.slice(0, problem === null ? MAX_ERRORS : MAX_ERRORS - 1).map((error) => error.slice(0, MAX_ERROR_LENGTH));
+        const errors = answer.errors.slice(0, problem === null ? MAX_ERRORS : MAX_ERRORS - 1).map(clipped);
 
         return {
             state: 'invalid',

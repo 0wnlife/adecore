@@ -74,6 +74,16 @@ test('what Grok says of a schema it cannot use is kept short in the chat, howeve
     await session.dispose();
 });
 
+test('what Grok says of a schema it cannot use never ends in half a character', async () => {
+    const { session, ask } = acpChat(createGrokProvider({}), { outputSchemas: 'grok', metaVersion: '1.0.45' });
+    const whole = 'invalid output schema: '.padEnd(499, 'x');
+
+    await ask(`no answer: ${whole}\u{1f600} and more`, COUNT);
+    const notes = session.thread.list().flatMap((item) => (item.kind === 'note' ? [item.text] : []));
+    expect(notes).toEqual([whole]);
+    await session.dispose();
+});
+
 test('an ACP agent that takes none is refused before its prompt goes out', async () => {
     const cases: Array<[ChatProvider, FakeAcpOptions]> = [
         [createGrokProvider({}), { metaVersion: '1.0.44' }],
