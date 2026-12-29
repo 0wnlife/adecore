@@ -3,7 +3,7 @@ import type { ProviderInstall } from '@adecore/agent-contracts';
 import type { AcpClientInfo } from '../backends/acp-backend.ts';
 import type { AcpModeMap } from '../backends/acp-protocol.ts';
 import { GROK_SCHEMAS } from '../backends/acp-structured-output.ts';
-import { antigravityPrint } from '../backends/antigravity-print.ts';
+import { ANTIGRAVITY_PRINT } from '../backends/antigravity-print.ts';
 import { copilotMcpAllowArgs, copilotMcpArgs } from '../backends/cli-mcp.ts';
 import { olderThan } from '../backends/version.ts';
 import type { SpawnChatProcess } from '../chat-process.ts';
@@ -466,7 +466,7 @@ export function createAntigravityProvider(options: AntigravityProviderOptions = 
 
     const base = createAcpProvider({
         ...ANTIGRAVITY_SPEC,
-        print: antigravityPrint(() => version),
+        print: ANTIGRAVITY_PRINT,
         home: { ...ANTIGRAVITY_HOME, apart: antigravityApart(options.defaultHome) },
         // With every account apart no browser opens, so only the command signs one in.
         ...(options.defaultHome === undefined ? {} : { install: { ...ANTIGRAVITY_INSTALL, signIn: [{ kind: 'command', command: ANTIGRAVITY_LOGIN }] } }),

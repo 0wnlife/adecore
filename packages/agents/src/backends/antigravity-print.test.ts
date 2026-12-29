@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { RuntimeMode } from '@adecore/agent-contracts';
-import type { AcpPrintEnd, AcpPrintRequest } from './acp-print.ts';
-import { antigravityPrint } from './antigravity-print.ts';
+import type { AcpPrintEnd, AcpPrintRequest } from './acp-print-mode.ts';
+import { ANTIGRAVITY_PRINT } from './antigravity-print.ts';
 
 const REQUEST: AcpPrintRequest = {
     cwd: '/work',
@@ -14,8 +14,8 @@ const REQUEST: AcpPrintRequest = {
     runtimeMode: 'supervised'
 };
 
-function run(request: Partial<AcpPrintRequest> = {}, version: string | null = '1.6.5') {
-    return antigravityPrint(() => version).run({ ...REQUEST, ...request });
+function run(request: Partial<AcpPrintRequest> = {}) {
+    return ANTIGRAVITY_PRINT.run({ ...REQUEST, ...request });
 }
 
 /* What agy 1.6.5 wrote for a run of one answer that continued a conversation; its result counts the run before it too. */
@@ -46,11 +46,15 @@ const RESUMED = [
     }
 ];
 
-function play(frames: readonly object[], exit: { exitCode: number | null; stderr: string | null } = { exitCode: 0, stderr: null }) {
-    const made = run();
-    const updates = frames.flatMap((frame) => made.line(JSON.stringify(frame)));
+function play(
+    frames: readonly object[],
+    exit: { exitCode: number | null; stderr: string | null } = { exitCode: 0, stderr: null },
+    request: Partial<AcpPrintRequest> = {}
+) {
+    const made = run(request);
+    const lines = frames.map((frame) => made.line(JSON.stringify(frame)));
 
-    return { updates, end: made.end(exit) };
+    return { updates: lines.flatMap(({ updates }) => updates ?? []), sessions: lines.map(({ session }) => session), end: made.end(exit) };
 }
 
 function ended(result: object): AcpPrintEnd {
@@ -73,22 +77,45 @@ test('the prompt goes over stdin, and the rest of the request on the command lin
     ]);
 });
 
-test('a run may edit without asking only on an agy whose edits stay in its folders', () => {
-    const rights = (runtimeMode: RuntimeMode, version: string | null) => {
-        const { args, notes } = run({ runtimeMode }, version);
+test('a run may edit without asking where the chat may, and a note says what it goes without', () => {
+    const rights = (runtimeMode: RuntimeMode) => {
+        const { args, notes } = run({ runtimeMode });
 
         return [args.includes('--mode=accept-edits'), args.includes('--dangerously-skip-permissions'), notes?.[0]?.split(' that ')[0]];
     };
 
-    for (const mode of ['auto-accept-edits', 'auto'] as const) {
-        expect(rights(mode, '1.6.5')).toEqual([true, false, 'Ran without the commands']);
-        expect(rights(mode, '1.6.2')).toEqual([false, false, 'Ran without the edits and commands']);
-        expect(rights(mode, null)).toEqual([false, false, 'Ran without the edits and commands']);
-        expect(rights(mode, 'unknown')).toEqual([false, false, 'Ran without the edits and commands']);
-    }
+    expect(rights('supervised')).toEqual([false, false, undefined]);
+    expect(rights('auto-accept-edits')).toEqual([true, false, 'Ran without the commands']);
+    expect(rights('auto')).toEqual([true, false, 'Ran without the commands']);
+    expect(rights('full-access')).toEqual([false, true, undefined]);
+});
 
-    expect(rights('supervised', '1.6.5')).toEqual([false, false, undefined]);
-    expect(rights('full-access', null)).toEqual([false, true, undefined]);
+test('an effort agy does not know is noted and left out', () => {
+    const made = run({ effort: 'ultra' });
+    expect(made.args.join()).not.toContain('--effort');
+    expect(made.notes).toEqual(['Ran without the effort "ultra". Antigravity does not take it when it answers in a schema.']);
+});
+
+test('the first line names the conversation, also of a run that never comes to its end', () => {
+    const { sessions, end } = play(RESUMED.slice(0, 3), { exitCode: null, stderr: null });
+    expect(sessions).toEqual(['c1', 'c1', 'c1']);
+
+    expect(end).toEqual({
+        error: 'agy ended with a signal and no answer',
+        usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2, cachedReadTokens: 0, thoughtTokens: 0 }
+    });
+});
+
+test('a conversation agy no longer has is told apart from a run that failed', () => {
+    const gone = { event: 'result', result: { conversation_id: 'c1', status: 'ERROR', error: 'conversation "c1" not found' } };
+    const exit = { exitCode: 1, stderr: null };
+    expect(play([gone], exit, { sessionId: 'c1' })).toEqual({ updates: [], sessions: [undefined], end: { sessionLost: true } });
+    expect(play([RESUMED[0]!, gone], exit, { sessionId: 'c1' }).end).toEqual({ error: 'conversation "c1" not found' });
+});
+
+test('an error never carries a link agy printed', () => {
+    const stderr = 'Please sign in: https://accounts.google.com/o/oauth2/auth?state=placeholder then try again';
+    expect(play([], { exitCode: 1, stderr }).end).toEqual({ error: 'Please sign in: (link left out) then try again' });
 });
 
 test('a run answers with its result, and counts only its own tokens', () => {
@@ -96,12 +123,9 @@ test('a run answers with its result, and counts only its own tokens', () => {
 
     expect(updates).toEqual([{ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '{"count":7}\n' } }]);
     expect(end).toEqual({
-        sessionId: 'c1',
-        response: {
-            stopReason: 'end_turn',
-            output: { count: 7 },
-            usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2, cachedReadTokens: 0, thoughtTokens: 0 }
-        }
+        stopReason: 'end_turn',
+        output: { count: 7 },
+        usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2, cachedReadTokens: 0, thoughtTokens: 0 }
     });
 });
 
@@ -120,22 +144,16 @@ test('a denied tool ends as failed, and a run without an answer says so', () => 
         { sessionUpdate: 'tool_call_update', toolCallId: 'c1-2', status: 'failed' }
     ]);
 
-    expect(end).toMatchObject({ sessionId: 'c1', response: { stopReason: 'end_turn' } });
-    expect('response' in end && 'output' in end.response).toBe(false);
+    expect(end).toEqual({ stopReason: 'end_turn' });
 });
 
 test('a run that failed says why, and a schema agy turned down is told apart', () => {
-    expect(ended({ conversation_id: 'c1', status: 'ERROR', error: 'interrupted' })).toEqual({
-        sessionId: 'c1',
-        error: { code: -32603, message: 'interrupted' }
-    });
-    expect(ended({ conversation_id: '', status: 'ERROR', error: 'invalid model selection' })).toEqual({
-        error: { code: -32603, message: 'invalid model selection' }
-    });
+    expect(ended({ conversation_id: 'c1', status: 'ERROR', error: 'interrupted' })).toEqual({ error: 'interrupted' });
+    expect(ended({ conversation_id: '', status: 'ERROR', error: 'invalid model selection' })).toEqual({ error: 'invalid model selection' });
 
     const refusal = 'Error: invalid --json-schema: schema root "type" must be "object", got string';
-    expect(play([], { exitCode: 1, stderr: refusal }).end).toEqual({ error: { code: -32602, message: refusal } });
-    expect(play([], { exitCode: 1, stderr: null }).end).toEqual({ error: { code: -32603, message: 'agy ended with code 1 and no answer' } });
+    expect(play([], { exitCode: 1, stderr: refusal }).end).toEqual({ error: refusal, schemaRefused: true });
+    expect(play([], { exitCode: 1, stderr: null }).end).toEqual({ error: 'agy ended with code 1 and no answer' });
 });
 
 /* What agy 1.6.5 wrote with nobody signed in: with a terminal, where it waits, and without one. The link is made up. */
@@ -174,7 +192,7 @@ test('nothing a model writes ends a run as signed out', () => {
     }
 
     made.line(JSON.stringify({ event: 'result', result: { conversation_id: 'c1', status: 'ERROR', response: said, error: SIGNED_OUT.result.error } }));
-    expect(made.end({ exitCode: 1, stderr: said })).toEqual({ sessionId: 'c1', error: { code: -32603, message: SIGNED_OUT.result.error } });
+    expect(made.end({ exitCode: 1, stderr: said })).toEqual({ error: SIGNED_OUT.result.error });
 
     // Only the whole line counts, also before the first answer.
     expect(run().waits?.(`warning: ${WAITING[0]}`)).toBe(false);

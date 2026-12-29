@@ -1,12 +1,10 @@
-import { randomUUID } from 'node:crypto';
-import type { ChatOutputSchema, RuntimeMode } from '@adecore/agent-contracts';
-import { isRecord } from '@adecore/utils/record';
-import { ChatChild, readStreamLines, spawnChatProcess, type ChatProcess, type ChatSpawnOptions, type SpawnChatProcess } from '../chat-process.ts';
 import { errorText } from '../error-text.ts';
 import { createAcpBackend, type AcpAgentSpec } from './acp-backend.ts';
-import { ACP_AUTH_REQUIRED } from './acp-protocol.ts';
+import { printingAgent } from './acp-print-agent.ts';
+import type { AcpPrintMode, AcpPrintUsage } from './acp-print-mode.ts';
+import { promptUsageOf } from './acp-protocol.ts';
 import type { ApprovalDecision, BackendChange, BackendEvent, BackendHost, BackendInterrupt, BackendLaunch, ChatBackend, TurnInput } from './backend.ts';
-import type { JsonRpcFrame } from './json-rpc-transport.ts';
+import { atLeast } from './version.ts';
 
 /*
  * A turn in a JSON Schema on an agent that takes none over ACP but has a print mode that does. The backend asks for it as
@@ -14,340 +12,38 @@ import type { JsonRpcFrame } from './json-rpc-transport.ts';
  * process, turns that request into one run of the print mode and what the run says into the answer to it.
  */
 
-/* What one run is asked, in the words of ACP's own requests. */
-export interface AcpPrintRequest {
-    cwd: string;
-    additionalDirectories: readonly string[];
-    // The session the run continues; null starts a new one.
-    sessionId: string | null;
-    // Text, and a `resource_link` for every attached file, which the text names by its path as well.
-    prompt: readonly unknown[];
-    responseFormat: { type: 'jsonSchema'; schema: ChatOutputSchema };
-    // The agent's own model id; null leaves the choice to the agent.
-    model: string | null;
-    // The reasoning effort picked for it, as the host's catalog names it.
-    effort: string | null;
-    // What the run may do. Nobody can be asked during one, so a call that would ask has to be denied.
-    runtimeMode: RuntimeMode;
+/* On the agent's ACP process. */
+interface OnAgent {
+    on: 'agent';
+    backend: ChatBackend;
+    // The session this process opened and nothing was sent to yet; null once it is the chat's own.
+    unused: string | null;
 }
 
-/*
- * How a run ended: the response to the prompt, the JSON-RPC error of one that failed, or that nobody is signed in to the
- * agent. The last carries no words of the agent, since those may hold a link to sign in with.
- */
-export type AcpPrintEnd = {
-    // The session the run was in, which the chat goes on in.
-    sessionId?: string;
-} & ({ response: { stopReason: string; output?: unknown; usage?: unknown } } | { error: { code: number; message: string } } | { signedOut: true });
-
-export interface AcpPrintExit {
-    // Null when the run ended on a signal.
-    exitCode: number | null;
-    stderr: string | null;
+/* From the end of the ACP process until the run may start. */
+interface Moving {
+    on: 'moving';
+    leaving: Promise<void>;
+    // What the turn goes on to, once the ACP process is gone.
+    next: Printing | null;
+    // `turn` for a person who stopped the turn, `process` for a host that lets the whole process go.
+    stopped: 'turn' | 'process' | null;
 }
 
-/* One run of the print mode. */
-export interface AcpPrintRun {
-    // The arguments after the executable.
-    args: readonly string[];
-    // Written to the run's stdin, which is closed after it.
-    stdin?: string;
-    env?: Readonly<Record<string, string>>;
-    // What a person has to know of this run, such as rights it is narrower in than the chat.
-    notes?: readonly string[];
-    // A line of its output; what it returns are ACP session updates, shown as they come.
-    line(line: string): readonly Record<string, unknown>[];
-    // A line of its stderr; true ends the run now, for one that waits for something nobody can give it.
-    waits?(line: string): boolean;
-    end(exit: AcpPrintExit): AcpPrintEnd;
+/* On runs of the print mode. */
+interface Printing {
+    on: 'printing';
+    backend: ChatBackend;
+    // The turn came to a process started for another kind of turn, which the next message must not get.
+    moved: boolean;
+    // The process of the run; null between two.
+    pid: number | null;
+    // Why the run gave no answer, for the end of its turn.
+    failure: 'signed-out' | 'session-lost' | null;
+    session: Extract<BackendEvent, { type: 'session' }> | null;
 }
 
-/* The print mode of one agent. */
-export interface AcpPrintMode {
-    run(request: AcpPrintRequest): AcpPrintRun;
-}
-
-// JSON-RPC's codes for a run that failed, and for one whose schema the agent turned down.
-export const INTERNAL_ERROR = -32603;
-export const INVALID_PARAMS = -32602;
-const METHOD_NOT_FOUND = -32601;
-
-// How long the end of a run waits for the rest of its output; a process it started may hold the pipe open.
-const OUTPUT_DRAIN_MS = 250;
-
-/* The text of a prompt's blocks. A file goes by its path, which the backend already put in the text. */
-export function promptText(prompt: readonly unknown[]): string {
-    return prompt.flatMap((block) => (isRecord(block) && block.type === 'text' && typeof block.text === 'string' ? [block.text] : [])).join('\n\n');
-}
-
-interface PrintingAgentOptions {
-    name: string;
-    mode: AcpPrintMode;
-    request: Pick<AcpPrintRequest, 'cwd' | 'additionalDirectories' | 'model' | 'effort' | 'runtimeMode'>;
-    // The session the next run continues, asked per run.
-    sessionId(): string | null;
-    onSession(sessionId: string): void;
-    onNote(text: string): void;
-    onSignedOut(): void;
-    // The process of the run, null once it ended.
-    onRun(pid: number | null): void;
-    spawn?: SpawnChatProcess;
-}
-
-async function withinDrain(reading: Promise<void>): Promise<void> {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-
-    const drained = new Promise<void>((resolve) => {
-        timer = setTimeout(resolve, OUTPUT_DRAIN_MS);
-    });
-
-    await Promise.race([reading, drained]);
-    clearTimeout(timer);
-}
-
-interface OpenRun {
-    child: ChatChild;
-    cancelled: boolean;
-}
-
-/* A process whose stderr `onLine` reads as it comes, beside the tail that is kept for its end. */
-function withStderrLines(spawn: SpawnChatProcess, onLine: (line: string) => void): SpawnChatProcess {
-    return (launch) => {
-        const started = spawn(launch);
-
-        if (started.stderr === undefined) {
-            return started;
-        }
-
-        const [tail, lines] = started.stderr.tee();
-        void readStreamLines(lines, onLine, () => undefined).catch(() => undefined);
-
-        return { pid: started.pid, stdin: started.stdin, stdout: started.stdout, stderr: tail, kill: (signal) => started.kill(signal) };
-    };
-}
-
-/* A process that speaks ACP and has none behind it until a prompt comes, which runs the agent's print mode once. */
-function printingAgent(options: PrintingAgentOptions): SpawnChatProcess {
-    return (launch: ChatSpawnOptions): ChatProcess => {
-        const encoder = new TextEncoder();
-        let output: ReadableStreamDefaultController<Uint8Array> | null = null;
-        let run: OpenRun | null = null;
-        let leaving = false;
-        let gone = false;
-
-        const stdout = new ReadableStream<Uint8Array>({
-            start: (controller) => {
-                output = controller;
-            }
-        });
-
-        const say = (frame: JsonRpcFrame): void => {
-            if (!gone) {
-                output?.enqueue(encoder.encode(`${JSON.stringify({ jsonrpc: '2.0', ...frame })}\n`));
-            }
-        };
-
-        const leave = (): void => {
-            if (gone) {
-                return;
-            }
-
-            gone = true;
-            output?.close();
-            // What was said last is read before the exit is heard, as with a real process.
-            setImmediate(() => launch.onExit(0, null));
-        };
-
-        const closeRun = (): void => {
-            run = null;
-            options.onRun(null);
-
-            if (leaving) {
-                leave();
-            }
-        };
-
-        const prompt = (id: unknown, params: Record<string, unknown>): void => {
-            const answer = (end: AcpPrintEnd): void => {
-                if (end.sessionId !== undefined) {
-                    options.onSession(end.sessionId);
-                }
-
-                if ('signedOut' in end) {
-                    options.onSignedOut();
-                    say({ id: id as number, error: { code: ACP_AUTH_REQUIRED, message: `${options.name} is not signed in` } });
-                } else {
-                    say({ id: id as number, ...('error' in end ? { error: end.error } : { result: end.response }) });
-                }
-            };
-
-            const fail = (error: unknown): void => answer({ error: { code: INTERNAL_ERROR, message: errorText(error) } });
-
-            if (run !== null) {
-                fail(`${options.name} answers one prompt at a time in this mode`);
-
-                return;
-            }
-
-            let reading: Promise<void> = Promise.resolve();
-            let made: AcpPrintRun;
-            let opened: OpenRun;
-
-            try {
-                made = options.mode.run({
-                    ...options.request,
-                    sessionId: options.sessionId(),
-                    prompt: params.prompt as unknown[],
-                    responseFormat: params.responseFormat as AcpPrintRequest['responseFormat']
-                });
-
-                const waits = (line: string): void => {
-                    if (made.waits?.(line) === true) {
-                        void opened.child.end();
-                    }
-                };
-
-                const child = new ChatChild({
-                    command: [launch.command[0]!, ...made.args],
-                    cwd: launch.cwd,
-                    env: { ...launch.env, ...made.env },
-                    spawn: withStderrLines(options.spawn ?? spawnChatProcess, waits),
-                    onExit: (exitCode, stderr) => {
-                        void withinDrain(reading).then(() => {
-                            let end: AcpPrintEnd;
-
-                            try {
-                                end = made.end({ exitCode, stderr });
-                            } catch (error) {
-                                end = { error: { code: INTERNAL_ERROR, message: errorText(error) } };
-                            }
-
-                            answer(
-                                opened.cancelled
-                                    ? { ...(end.sessionId === undefined ? {} : { sessionId: end.sessionId }), response: { stopReason: 'cancelled' } }
-                                    : end
-                            );
-
-                            closeRun();
-                        });
-                    }
-                });
-
-                opened = { child, cancelled: false };
-            } catch (error) {
-                fail(error);
-
-                return;
-            }
-
-            run = opened;
-            options.onRun(opened.child.pid);
-
-            for (const note of made.notes ?? []) {
-                options.onNote(note);
-            }
-
-            const update = (line: string): void => {
-                let entries: readonly Record<string, unknown>[] = [];
-
-                try {
-                    entries = made.line(line);
-                } catch {
-                    // A line nobody can read costs that line; the end of the run says what came of it.
-                }
-
-                for (const entry of entries) {
-                    say({ method: 'session/update', params: { sessionId: params.sessionId, update: entry } });
-                }
-            };
-
-            reading = readStreamLines(opened.child.process.stdout, update, () => undefined).catch(() => undefined);
-
-            try {
-                if (made.stdin !== undefined) {
-                    opened.child.process.stdin.write(made.stdin);
-                    opened.child.process.stdin.flush();
-                }
-
-                opened.child.process.stdin.end();
-            } catch {
-                // A run that left before it read its prompt says why at its end.
-            }
-        };
-
-        const receive = (line: string): void => {
-            const frame = JSON.parse(line) as JsonRpcFrame;
-            const params = isRecord(frame.params) ? frame.params : {};
-
-            switch (frame.method) {
-                case 'initialize':
-                    say({
-                        id: frame.id!,
-                        result: {
-                            protocolVersion: 1,
-                            agentCapabilities: {
-                                sessionCapabilities: { resume: {} },
-                                promptCapabilities: { responseFormat: { jsonSchema: {} } }
-                            }
-                        }
-                    });
-
-                    break;
-                case 'session/new':
-                    // The run names the session, so this id is only ever said between the backend and this process.
-                    say({ id: frame.id!, result: { sessionId: randomUUID() } });
-
-                    break;
-                case 'session/resume':
-                    // Only the run opens the session, and says so if it is gone.
-                    say({ id: frame.id!, result: {} });
-
-                    break;
-                case 'session/prompt':
-                    prompt(frame.id, params);
-
-                    break;
-                case 'session/cancel':
-                    if (run !== null) {
-                        run.cancelled = true;
-                        void run.child.end();
-                    }
-
-                    break;
-                default:
-                    if (frame.id !== undefined) {
-                        say({ id: frame.id, error: { code: METHOD_NOT_FOUND, message: `${String(frame.method)} is not part of a print mode` } });
-                    }
-            }
-        };
-
-        return {
-            pid: 0,
-            stdin: {
-                // The backend writes one whole frame at a time.
-                write: (chunk) => receive(chunk),
-                flush: () => undefined,
-                end: () => {
-                    leaving = true;
-
-                    if (run === null) {
-                        leave();
-                    }
-                }
-            },
-            stdout,
-            kill: (signal) => {
-                leaving = true;
-
-                if (run === null) {
-                    leave();
-                } else {
-                    run.child.process.kill(signal);
-                }
-            }
-        };
-    };
-}
+type PrintState = OnAgent | Moving | Printing | { on: 'gone'; leaving: Promise<void> };
 
 /*
  * The backend of an agent that speaks ACP and answers in a schema only in its print mode. A chat runs on the agent's ACP
@@ -361,21 +57,13 @@ class AcpPrintBackend implements ChatBackend {
     private readonly host: BackendHost;
     private readonly spec: AcpAgentSpec;
     private readonly mode: AcpPrintMode;
-    private inner: ChatBackend;
-    private printing: boolean;
-    // Whether the agent takes a schema over ACP itself, once its process said so.
-    private takesSchemas = false;
+    private state: PrintState;
+    // What the chat runs with now, which a change in place moved on from the launch.
+    private setup: BackendChange;
+    // Whether the ACP process said that it takes no schema and is an agent the print mode is known to work on.
+    private printsSchemas = false;
     // The session as the agent knows it; null while it has none with anything said in it.
     private sessionId: string | null;
-    private runPid: number | null = null;
-    // Set between the end of the ACP process and the start of the run.
-    private moving: { stopped: boolean } | null = null;
-    private disposed = false;
-    private leaving: Promise<void> | null = null;
-    private lastSession: Extract<BackendEvent, { type: 'session' }> | null = null;
-    private signedOut = false;
-    // Set where the turn came to a process started for another kind of turn, which the next message must not get.
-    private moved = false;
     readonly steerTurn?: (input: TurnInput) => Promise<boolean>;
     readonly stopTask?: (taskId: string) => void;
 
@@ -385,57 +73,85 @@ class AcpPrintBackend implements ChatBackend {
         this.spec = spec;
         this.mode = mode;
         this.sessionId = launch.resume;
-        this.printing = launch.outputSchema !== undefined;
-        this.inner = this.printing ? this.printer() : this.agent();
+        this.setup = { selection: launch.selection, runtimeMode: launch.runtimeMode };
+        const state = launch.outputSchema === undefined ? this.onAgent() : this.onRuns(false);
+        this.state = state;
 
-        if (this.inner.steerTurn !== undefined) {
-            this.steerTurn = (input) => (this.printing ? Promise.resolve(false) : this.inner.steerTurn!(input));
+        if (state.backend.steerTurn !== undefined) {
+            this.steerTurn = (input) => (this.state.on === 'agent' ? this.state.backend.steerTurn!(input) : Promise.resolve(false));
         }
 
-        if (this.inner.stopTask !== undefined) {
-            this.stopTask = (taskId) => this.inner.stopTask?.(taskId);
+        if (state.backend.stopTask !== undefined) {
+            this.stopTask = (taskId) => this.backend?.stopTask?.(taskId);
         }
     }
 
-    private agent(): ChatBackend {
-        const backend: ChatBackend = createAcpBackend({
+    private get gone(): boolean {
+        return this.state.on === 'gone';
+    }
+
+    private get backend(): ChatBackend | null {
+        return this.state.on === 'agent' || this.state.on === 'printing' ? this.state.backend : null;
+    }
+
+    private onAgent(): OnAgent {
+        const backend = createAcpBackend({
             ...this.spec,
-            onOutputSchemas: (takes) => {
-                this.takesSchemas = takes;
-                this.spec.onOutputSchemas?.(takes);
+            onOutputSchemas: (takes, version) => {
+                this.printsSchemas = !takes && printsOn(this.mode, version);
+                this.spec.onOutputSchemas?.(takes, version);
             }
         })(this.launch, {
             onEvent: (event) => {
-                if (this.inner === backend && !this.printing) {
-                    this.heardAgent(event);
+                if (this.state === state) {
+                    this.heardAgent(state, event);
                 }
             }
         });
 
-        return backend;
+        const state: OnAgent = { on: 'agent', backend, unused: null };
+
+        return state;
     }
 
-    private heardAgent(event: BackendEvent): void {
+    /*
+     * A session nothing was sent to is no session to go on in: its agent may never have kept it, and it did not hear the
+     * host's instructions. So the host hears its id only with the first message.
+     */
+    private heardAgent(state: OnAgent, event: BackendEvent): void {
         if (event.type === 'session.lost') {
             this.sessionId = null;
         }
 
-        this.host.onEvent(event);
+        if (event.type === 'session' && event.agentSessionId !== null && event.agentSessionId !== this.sessionId) {
+            state.unused = event.agentSessionId;
+            this.host.onEvent({ ...event, agentSessionId: null });
+        } else {
+            this.host.onEvent(event);
+        }
     }
 
-    private printer(): ChatBackend {
-        const { launch, spec } = this;
+    private usedSession(state: OnAgent): void {
+        if (state.unused !== null) {
+            this.sessionId = state.unused;
+            state.unused = null;
+            this.host.onEvent({ type: 'session', agentSessionId: this.sessionId, model: null });
+        }
+    }
 
-        const backend: ChatBackend = createAcpBackend({
+    private onRuns(moved: boolean): Printing {
+        const { launch, spec, setup } = this;
+
+        const backend = createAcpBackend({
             name: spec.name,
             ...(spec.kind === undefined ? {} : { kind: spec.kind }),
             ...(spec.env === undefined ? {} : { env: spec.env }),
             ...(spec.client === undefined ? {} : { client: spec.client }),
-            ...(spec.model === undefined ? {} : { model: spec.model }),
-            ...(spec.onUsage === undefined ? {} : { onUsage: spec.onUsage })
+            ...(spec.model === undefined ? {} : { model: spec.model })
         })(
             {
                 ...launch,
+                ...setup,
                 resume: this.sessionId,
                 // None go along, which `noteServers` says.
                 mcpServers: [],
@@ -445,90 +161,158 @@ class AcpPrintBackend implements ChatBackend {
                     request: {
                         cwd: launch.cwd,
                         additionalDirectories: launch.folders ?? [],
-                        model: spec.model === undefined ? launch.selection.model : spec.model(launch.selection),
-                        effort: typeof launch.selection.options.effort === 'string' ? launch.selection.options.effort : null,
-                        runtimeMode: launch.runtimeMode
+                        model: this.agentModel(),
+                        effort: typeof setup.selection.options.effort === 'string' ? setup.selection.options.effort : null,
+                        runtimeMode: setup.runtimeMode
                     },
                     sessionId: () => this.sessionId,
-                    onSession: (sessionId) => this.namedSession(sessionId),
-                    onNote: (text) => this.host.onEvent({ type: 'note', level: 'warning', text }),
+                    onSession: (sessionId) => this.namedSession(state, sessionId),
+                    onNote: (text) => this.warn(text),
+                    onUsage: (usage) => this.reportUsage(usage),
                     onSignedOut: () => {
-                        this.signedOut = true;
+                        state.failure = 'signed-out';
+                    },
+                    onSessionLost: () => {
+                        state.failure = 'session-lost';
                     },
                     onRun: (pid) => {
-                        this.runPid = pid;
+                        state.pid = pid;
                     },
                     ...(launch.spawn ? { spawn: launch.spawn } : {})
                 })
             },
             {
                 onEvent: (event) => {
-                    if (this.inner === backend) {
-                        this.heardRun(event);
+                    if (this.printsNow(state)) {
+                        this.heardRun(state, event);
                     }
                 }
             }
         );
 
-        return backend;
+        const state: Printing = { on: 'printing', backend, moved, pid: null, failure: null, session: null };
+
+        return state;
     }
 
-    private heardRun(event: BackendEvent): void {
+    private printsNow(state: Printing): boolean {
+        return this.state === state || (this.state.on === 'moving' && this.state.next === state);
+    }
+
+    private agentModel(): string | null {
+        const { selection } = this.setup;
+
+        return this.spec.model === undefined ? selection.model : this.spec.model(selection);
+    }
+
+    private warn(text: string): void {
+        this.host.onEvent({ type: 'note', level: 'warning', text });
+    }
+
+    private heardRun(state: Printing, event: BackendEvent): void {
         if (event.type === 'session') {
             // The id in it is the stand-in's own.
-            this.lastSession = { ...event, agentSessionId: this.sessionId };
-            this.host.onEvent(this.lastSession);
+            state.session = { ...event, agentSessionId: this.sessionId };
+            this.host.onEvent(state.session);
         } else if (event.type === 'turn.done') {
-            const signIn = this.signedOut && event.state === 'error';
-            this.signedOut = false;
-            this.host.onEvent({
-                ...event,
-                ...(this.moved || signIn ? { replaceProcess: true } : {}),
-                ...(signIn ? { signIn, error: `${this.spec.name} is not signed in.${this.spec.loginHint ? ` ${this.spec.loginHint}` : ''}` } : {})
-            });
+            this.endTurn(state, event);
         } else {
             this.host.onEvent(event);
         }
     }
 
-    private namedSession(sessionId: string): void {
-        if (this.sessionId === sessionId) {
+    private endTurn(state: Printing, event: Extract<BackendEvent, { type: 'turn.done' }>): void {
+        const { failure } = state;
+        state.failure = null;
+
+        if (failure === 'session-lost') {
+            this.sessionId = null;
+            this.host.onEvent({ type: 'session.lost', text: `${this.spec.name} no longer has its session. The next message starts a new one.` });
+        }
+
+        const signIn = failure === 'signed-out' && event.state === 'error';
+        const lost = failure === 'session-lost' && event.state === 'error';
+
+        this.host.onEvent({
+            ...event,
+            ...(lost ? { error: `${this.spec.name} could not continue its session. Send your message again to go on in a new one.` } : {}),
+            // Only a new process gives its session the host's instructions, which a run without a session took with it.
+            ...(state.moved || signIn || this.sessionId === null ? { replaceProcess: true } : {}),
+            ...(signIn ? { signIn, error: `${this.spec.name} is not signed in.${this.spec.loginHint ? ` ${this.spec.loginHint}` : ''}` } : {})
+        });
+    }
+
+    private namedSession(state: Printing, sessionId: string): void {
+        if (this.sessionId === sessionId || !this.printsNow(state)) {
             return;
+        }
+
+        if (this.sessionId !== null) {
+            this.host.onEvent({
+                type: 'session.lost',
+                text: `${this.spec.name} did not continue its session and answered this message in a new one, without the conversation before it.`
+            });
         }
 
         this.sessionId = sessionId;
 
-        if (this.lastSession !== null) {
-            this.host.onEvent({ ...this.lastSession, agentSessionId: sessionId });
+        if (state.session !== null) {
+            this.host.onEvent({ ...state.session, agentSessionId: sessionId });
+        }
+    }
+
+    /* A run says what it spent however it ended. A host that fails to keep it costs the record, never the end of the turn. */
+    private reportUsage(spent: AcpPrintUsage): void {
+        const usage = promptUsageOf({ usage: spent });
+
+        if (usage === null || this.spec.onUsage === undefined) {
+            return;
+        }
+
+        try {
+            this.spec.onUsage({ ...usage, sessionId: this.sessionId ?? '', cwd: this.launch.cwd, model: this.agentModel() ?? this.setup.selection.model });
+        } catch (error) {
+            console.warn(`Could not keep the usage of a ${this.spec.name} turn:`, errorText(error));
         }
     }
 
     get running(): boolean {
-        return this.moving !== null || this.inner.running;
+        return this.state.on === 'moving' || this.backend?.running === true;
     }
 
     get pid(): number | null {
-        return this.printing ? this.runPid : this.inner.pid;
+        return this.state.on === 'printing' ? this.state.pid : (this.backend?.pid ?? null);
     }
 
     start(): Promise<void> {
-        return this.inner.start();
+        return this.backend?.start() ?? Promise.reject(new Error(`${this.spec.name} is not running`));
     }
 
     sendTurn(input: TurnInput): void {
-        if (this.printing || input.outputSchema === undefined || this.takesSchemas) {
-            this.print(input);
-        } else {
-            void this.move(input);
+        const { state } = this;
+
+        switch (state.on) {
+            case 'agent':
+                if (input.outputSchema !== undefined && this.printsSchemas) {
+                    void this.move(state.backend, input);
+                } else {
+                    state.backend.sendTurn(input);
+                    this.usedSession(state);
+                }
+
+                break;
+            case 'printing':
+                this.print(state, input);
+
+                break;
+            default:
+                this.host.onEvent({ type: 'failed', message: `${this.spec.name} is not running` });
         }
     }
 
-    private print(input: TurnInput): void {
-        if (this.printing) {
-            this.noteServers();
-        }
-
-        this.inner.sendTurn(input);
+    private print(state: Printing, input: TurnInput): void {
+        this.noteServers();
+        state.backend.sendTurn(input);
     }
 
     /*
@@ -539,21 +323,14 @@ class AcpPrintBackend implements ChatBackend {
         const names = (this.launch.mcpServers ?? []).map((server) => server.name);
 
         if (names.length > 0) {
-            this.host.onEvent({
-                type: 'note',
-                level: 'warning',
-                text: `Ran without these MCP servers: ${names.join(', ')}. ${this.spec.name} cannot load them when it answers in a schema.`
-            });
+            this.warn(`Ran without these MCP servers: ${names.join(', ')}. ${this.spec.name} cannot load them when it answers in a schema.`);
         }
     }
 
     /* Ends the ACP process and runs the turn in the print mode. */
-    private async move(input: TurnInput): Promise<void> {
-        const agent = this.inner;
-        const moving = { stopped: false };
-        this.moving = moving;
-        this.printing = true;
-        this.moved = true;
+    private async move(agent: ChatBackend, input: TurnInput): Promise<void> {
+        const moving: Moving = { on: 'moving', leaving: agent.dispose(), next: null, stopped: null };
+        this.state = moving;
 
         const end = (state: 'aborted' | 'error', error?: string): void =>
             this.host.onEvent({
@@ -566,72 +343,107 @@ class AcpPrintBackend implements ChatBackend {
             });
 
         try {
-            this.leaving = agent.dispose();
-            await this.leaving;
+            await moving.leaving;
 
-            if (this.disposed) {
+            // Disposed meanwhile.
+            if (this.state !== moving) {
                 return;
             }
 
-            const printer = this.printer();
-            this.inner = printer;
-            await printer.start();
-            this.moving = null;
+            const printing = this.onRuns(true);
+            moving.next = printing;
+            await printing.backend.start();
 
-            if (this.disposed) {
+            if (this.state !== moving) {
                 return;
             }
 
-            if (moving.stopped) {
+            if (moving.stopped === 'process') {
+                await this.dispose();
+                this.host.onEvent({ type: 'exit', exitCode: 0 });
+
+                return;
+            }
+
+            this.state = printing;
+
+            if (moving.stopped === 'turn') {
                 end('aborted');
             } else {
-                this.print(input);
+                this.print(printing, input);
             }
         } catch (error) {
-            this.moving = null;
-
-            if (!this.disposed) {
+            if (!this.gone) {
+                void this.dispose();
                 end('error', errorText(error));
             }
         }
     }
 
     compact(): void {
-        this.inner.compact();
+        this.backend?.compact();
+
+        if (this.state.on === 'agent') {
+            this.usedSession(this.state);
+        }
     }
 
-    reconfigure(change: BackendChange): Promise<boolean> {
-        return this.printing ? Promise.resolve(false) : this.inner.reconfigure!(change);
+    async reconfigure(change: BackendChange): Promise<boolean> {
+        if (this.state.on !== 'agent' || !(await this.state.backend.reconfigure!(change))) {
+            return false;
+        }
+
+        this.setup = change;
+
+        return true;
     }
 
     interrupt(stop?: BackendInterrupt): void {
-        if (this.moving !== null) {
-            this.moving.stopped = true;
+        if (this.state.on === 'moving') {
+            this.state.stopped ??= 'turn';
         } else {
-            this.inner.interrupt(stop);
+            this.backend?.interrupt(stop);
         }
     }
 
     respondApproval(requestId: string, decision: ApprovalDecision, message?: string): boolean {
-        return this.inner.respondApproval(requestId, decision, message);
+        return this.backend?.respondApproval(requestId, decision, message) ?? false;
     }
 
     respondQuestion(requestId: string, answers: Record<string, string>): boolean {
-        return this.inner.respondQuestion(requestId, answers);
+        return this.backend?.respondQuestion(requestId, answers) ?? false;
     }
 
     declineRequest(requestId: string, message: string): boolean {
-        return this.inner.declineRequest!(requestId, message);
+        return this.backend?.declineRequest?.(requestId, message) ?? false;
     }
 
     stop(): void {
-        this.inner.stop();
+        if (this.state.on === 'moving') {
+            this.state.stopped = 'process';
+        } else {
+            this.backend?.stop();
+        }
     }
 
     async dispose(): Promise<void> {
-        this.disposed = true;
-        await Promise.all([this.leaving, this.inner.dispose()]);
+        const { state } = this;
+
+        if (state.on === 'agent' || state.on === 'printing') {
+            this.state = { on: 'gone', leaving: state.backend.dispose() };
+        } else if (state.on === 'moving') {
+            this.state = { on: 'gone', leaving: Promise.all([state.leaving, state.next?.backend.dispose()]).then(() => undefined) };
+        }
+
+        if (this.state.on === 'gone') {
+            await this.state.leaving;
+        }
     }
+}
+
+/* Whether the print mode was checked on this version of the agent. */
+export function printsOn(mode: AcpPrintMode, version: string | null): boolean {
+    return mode.since === undefined || (version !== null && atLeast(version, mode.since));
 }
 
 /* The `createBackend` of a provider whose agent speaks ACP and answers in a schema only in its print mode. */

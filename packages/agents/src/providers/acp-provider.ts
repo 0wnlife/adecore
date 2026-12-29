@@ -1,6 +1,7 @@
 import type { AgentKind, ProviderCapabilities, ProviderInstall } from '@adecore/agent-contracts';
 import { createAcpBackend, DEFAULT_ACP_CLIENT, type AcpAgentSpec, type AcpUsageReport } from '../backends/acp-backend.ts';
-import { createAcpPrintBackend, type AcpPrintMode } from '../backends/acp-print.ts';
+import type { AcpPrintMode } from '../backends/acp-print-mode.ts';
+import { createAcpPrintBackend, printsOn } from '../backends/acp-print.ts';
 import type { AcpAuthMethod, AcpSessionInfo } from '../backends/acp-protocol.ts';
 import { forkAcpSession } from '../backends/acp-sessions.ts';
 import { terminalSignIn } from '../backends/acp-sign-in.ts';
@@ -95,7 +96,7 @@ export function createAcpProvider(spec: AcpProviderSpec): ChatProvider {
         catalog: spec.catalog,
         adoptModels: spec.adoptModels !== false,
         store: spec.catalogStore ?? null,
-        prints: spec.print !== undefined,
+        ...(print === undefined ? {} : { prints: (version) => printsOn(print, version) }),
         base: ACP_CAPABILITIES,
         overrides: { ...spec.capabilities, ...(spec.forks === true ? { fork: true } : {}) },
         signIn: (methods) =>
@@ -125,9 +126,9 @@ export function createAcpProvider(spec: AcpProviderSpec): ChatProvider {
         spec.onCommands?.(commands);
     };
 
-    const onOutputSchemas = (takes: boolean): void => {
-        state.outputSchemasTold(takes);
-        spec.onOutputSchemas?.(takes);
+    const onOutputSchemas = (takes: boolean, version: string | null): void => {
+        state.outputSchemasTold(takes, version);
+        spec.onOutputSchemas?.(takes, version);
     };
 
     const probe = (command: readonly string[], env: Record<string, string | undefined>, spawn?: SpawnChatProcess): Promise<AccountReading> =>

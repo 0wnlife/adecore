@@ -1,15 +1,27 @@
 import type { RuntimeMode } from '@adecore/agent-contracts';
 import { isRecord } from '@adecore/utils/record';
-import { INTERNAL_ERROR, INVALID_PARAMS, promptText, type AcpPrintEnd, type AcpPrintMode } from './acp-print.ts';
-import { olderThan } from './version.ts';
+import {
+    deniedNote,
+    effortNote,
+    endedWithoutResult,
+    promptText,
+    textUpdate,
+    toolEnded,
+    toolStarted,
+    type AcpPrintMode,
+    type AcpPrintUpdate,
+    type AcpPrintUsage
+} from './acp-print-mode.ts';
 
 /*
  * Antigravity's print mode, as agy 1.6.5 ran it. It keeps its conversations where `agy acp` finds them, ends cleanly on a
  * SIGTERM, and denies a call that would ask with exit code 0, so what it says decides and never the code.
  */
 
-// The oldest agy whose `accept-edits` was seen to keep every edit inside the folders it was given; 1.6.2 did not.
-const EDITS_STAY_INSIDE = '1.6.5';
+// The only agy the print mode was checked on. On 1.6.2 `accept-edits` did not keep every edit inside the folders it was given.
+const CHECKED_ON = '1.6.5';
+
+const NAME = 'Antigravity';
 
 const EFFORTS: ReadonlySet<string> = new Set(['none', 'low', 'medium', 'high', 'xhigh', 'max']);
 
@@ -24,40 +36,20 @@ const ASK_FIRST = JSON.stringify({ agentMode: '', toolPermission: 'request-revie
 const WAITS_FOR_SIGN_IN = 'Authentication required. Please visit the URL to log in:';
 const SIGNED_OUT = 'authentication failed or timed out';
 
-type Rights = 'ask' | 'edits' | 'all';
+const EDIT_ARGS = ['--mode=accept-edits', `--settings=${ASK_FIRST}`];
 
 /* `auto` gets the rights of accept-edits: agy's own auto mode was never compared with what it does over ACP. */
-function rightsOf(mode: RuntimeMode, version: string | null): Rights {
-    if (mode === 'full-access') {
-        return 'all';
-    }
-
-    return mode === 'supervised' || version === null || !/^\D*\d+\.\d+\.\d+/.test(version) || olderThan(version, EDITS_STAY_INSIDE) ? 'ask' : 'edits';
-}
-
-const RIGHTS_ARGS: Record<Rights, readonly string[]> = {
-    ask: [`--settings=${ASK_FIRST}`],
-    edits: ['--mode=accept-edits', `--settings=${ASK_FIRST}`],
-    all: ['--dangerously-skip-permissions']
+const RIGHTS_ARGS: Record<RuntimeMode, readonly string[]> = {
+    supervised: [`--settings=${ASK_FIRST}`],
+    'auto-accept-edits': EDIT_ARGS,
+    auto: EDIT_ARGS,
+    'full-access': ['--dangerously-skip-permissions']
 };
 
-function noteOf(mode: RuntimeMode, rights: Rights): string[] {
-    if (mode === 'supervised' || rights === 'all') {
-        return [];
-    }
+// What agy says of a conversation it does not have, before anything else.
+const NO_CONVERSATION = /^conversation ".*" not found$/;
 
-    const denied = rights === 'ask' ? 'edits and commands' : 'commands';
-
-    return [`Ran without the ${denied} that need approval. Antigravity cannot ask for it when it answers in a schema.`];
-}
-
-interface Usage {
-    inputTokens: number;
-    outputTokens: number;
-    totalTokens: number;
-    cachedReadTokens: number;
-    thoughtTokens: number;
-}
+type Usage = Required<AcpPrintUsage>;
 
 const USAGE_FIELDS: ReadonlyArray<[keyof Usage, string]> = [
     ['inputTokens', 'input_tokens'],
@@ -68,9 +60,9 @@ const USAGE_FIELDS: ReadonlyArray<[keyof Usage, string]> = [
 ];
 
 /* The session updates of ACP for one step. A tool comes twice, when it starts and when it ended, or once when it was quick. */
-function updatesOf(step: Record<string, unknown>, started: Set<string>): Record<string, unknown>[] {
+function updatesOf(step: Record<string, unknown>, started: Set<string>): AcpPrintUpdate[] {
     if (step.step_type === 'agent_response' && typeof step.text_delta === 'string') {
-        return [{ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: step.text_delta } }];
+        return [textUpdate(step.text_delta)];
     }
 
     if (step.step_type !== 'tool') {
@@ -79,120 +71,117 @@ function updatesOf(step: Record<string, unknown>, started: Set<string>): Record<
 
     const info = isRecord(step.tool_info) ? step.tool_info : {};
     const toolCallId = `${String(step.conversation_id)}-${String(step.step_index)}`;
-    const updates: Record<string, unknown>[] = [];
+    const updates: AcpPrintUpdate[] = [];
 
     if (!started.has(toolCallId)) {
         started.add(toolCallId);
-
-        updates.push({
-            sessionUpdate: 'tool_call',
-            toolCallId,
-            title: String(step.tool_name),
-            name: String(step.tool_name),
-            kind: 'other',
-            status: 'in_progress',
-            rawInput: info.parameters
-        });
+        updates.push(toolStarted(toolCallId, String(step.tool_name), info.parameters));
     }
 
     if (step.state === 'DONE' || step.state === 'ERROR') {
         const said = isRecord(info.error) ? info.error.message : info.output;
-
-        updates.push({
-            sessionUpdate: 'tool_call_update',
-            toolCallId,
-            status: step.state === 'DONE' ? 'completed' : 'failed',
-            content: typeof said === 'string' ? [{ type: 'content', content: { type: 'text', text: said } }] : []
-        });
+        updates.push(toolEnded(toolCallId, step.state === 'ERROR', typeof said === 'string' ? said : null));
     }
 
     return updates;
 }
 
-/* `version` is the agy that will run, null while the host does not know it. */
-export function antigravityPrint(version: () => string | null): AcpPrintMode {
-    return {
-        run: (request) => {
-            const rights = rightsOf(request.runtimeMode, version());
-            const started = new Set<string>();
-            const usage: Usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0, cachedReadTokens: 0, thoughtTokens: 0 };
-            let result: Record<string, unknown> | null = null;
-            let lines = 0;
-            let waited = false;
-
-            return {
-                args: [
-                    `--json-schema=${JSON.stringify(request.responseFormat.schema)}`,
-                    // The prompt over stdin, since a command line has a limit and other users of the machine can read it.
-                    '--input-format=stream-json',
-                    '--output-format=stream-json',
-                    ...RIGHTS_ARGS[rights],
-                    ...(request.model === null ? [] : [`--model=${request.model}`]),
-                    ...(request.effort === null || !EFFORTS.has(request.effort) ? [] : [`--effort=${request.effort}`]),
-                    ...(request.sessionId === null ? [] : [`--conversation=${request.sessionId}`]),
-                    ...request.additionalDirectories.map((folder) => `--add-dir=${folder}`)
-                ],
-                stdin: `${JSON.stringify({ event: 'user', message: { content: promptText(request.prompt) } })}\n`,
-                notes: noteOf(request.runtimeMode, rights),
-                waits: (line) => {
-                    waited ||= lines === 0 && line.trim() === WAITS_FOR_SIGN_IN;
-
-                    return waited;
-                },
-                line: (line) => {
-                    lines += 1;
-                    const frame: unknown = JSON.parse(line);
-
-                    if (isRecord(frame) && isRecord(frame.result)) {
-                        result = frame.result;
-                    }
-
-                    if (!isRecord(frame) || !isRecord(frame.step_update)) {
-                        return [];
-                    }
-
-                    const step = frame.step_update;
-
-                    // The result counts the whole conversation, so a run that continued one adds up its own steps.
-                    if (isRecord(step.usage)) {
-                        for (const [field, name] of USAGE_FIELDS) {
-                            const count = step.usage[name];
-                            usage[field] += typeof count === 'number' ? count : 0;
-                        }
-                    }
-
-                    return updatesOf(step, started);
-                },
-                end: ({ exitCode, stderr }): AcpPrintEnd => {
-                    if (waited || (lines === 1 && result?.status === 'ERROR' && result.error === SIGNED_OUT)) {
-                        return { signedOut: true };
-                    }
-
-                    if (result === null) {
-                        const said = stderr ?? `agy ended with ${exitCode === null ? 'a signal' : `code ${exitCode}`} and no answer`;
-
-                        return { error: { code: /invalid --json-schema/i.test(said) ? INVALID_PARAMS : INTERNAL_ERROR, message: said } };
-                    }
-
-                    const id = result.conversation_id;
-                    const session = typeof id === 'string' && id !== '' ? { sessionId: id } : {};
-
-                    if (result.status !== 'SUCCESS') {
-                        const message = typeof result.error === 'string' && result.error !== '' ? result.error : 'agy gave no reason';
-
-                        return { ...session, error: { code: INTERNAL_ERROR, message } };
-                    }
-
-                    return {
-                        ...session,
-                        response: {
-                            stopReason: 'end_turn',
-                            ...('structured_output' in result ? { output: result.structured_output } : {}),
-                            usage
-                        }
-                    };
-                }
-            };
-        }
-    };
+/* The conversation a frame names, at its top or in what it carries. */
+function conversationOf(frame: Record<string, unknown>): string | undefined {
+    return [frame, frame.step_update, frame.result]
+        .map((part) => (isRecord(part) ? part.conversation_id : undefined))
+        .find((id): id is string => typeof id === 'string' && id !== '');
 }
+
+export const ANTIGRAVITY_PRINT: AcpPrintMode = {
+    since: CHECKED_ON,
+    acpArgs: ['acp'],
+    run: ({ sessionId, runtimeMode, model, effort, ...request }) => {
+        const started = new Set<string>();
+        const spent: Usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0, cachedReadTokens: 0, thoughtTokens: 0 };
+        const takesEffort = effort === null || EFFORTS.has(effort);
+        let result: Record<string, unknown> | null = null;
+        let lines = 0;
+        let waited = false;
+
+        return {
+            args: [
+                `--json-schema=${JSON.stringify(request.responseFormat.schema)}`,
+                // The prompt over stdin, since a command line has a limit and other users of the machine can read it.
+                '--input-format=stream-json',
+                '--output-format=stream-json',
+                ...RIGHTS_ARGS[runtimeMode],
+                ...(model === null ? [] : [`--model=${model}`]),
+                ...(effort === null || !takesEffort ? [] : [`--effort=${effort}`]),
+                ...(sessionId === null ? [] : [`--conversation=${sessionId}`]),
+                ...request.additionalDirectories.map((folder) => `--add-dir=${folder}`)
+            ],
+            stdin: `${JSON.stringify({ event: 'user', message: { content: promptText(request.prompt) } })}\n`,
+            notes: [
+                ...(runtimeMode === 'auto-accept-edits' || runtimeMode === 'auto' ? [deniedNote(NAME, 'commands')] : []),
+                ...(takesEffort ? [] : [effortNote(NAME, effort)])
+            ],
+            waits: (line) => {
+                waited ||= lines === 0 && line.trim() === WAITS_FOR_SIGN_IN;
+
+                return waited;
+            },
+            line: (line) => {
+                lines += 1;
+                const frame: unknown = JSON.parse(line);
+
+                if (!isRecord(frame)) {
+                    return {};
+                }
+
+                if (isRecord(frame.result)) {
+                    result = frame.result;
+
+                    // A run that failed before it opened a conversation names the one it was asked for, or none.
+                    if (lines === 1 && result.status !== 'SUCCESS') {
+                        return {};
+                    }
+                }
+
+                const session = conversationOf(frame);
+                const named = session === undefined ? {} : { session };
+
+                if (!isRecord(frame.step_update)) {
+                    return named;
+                }
+
+                const step = frame.step_update;
+
+                // The result counts the whole conversation, so a run that continued one adds up its own steps.
+                if (isRecord(step.usage)) {
+                    for (const [field, name] of USAGE_FIELDS) {
+                        const count = step.usage[name];
+                        spent[field] += typeof count === 'number' ? count : 0;
+                    }
+                }
+
+                return { ...named, updates: updatesOf(step, started) };
+            },
+            end: (exit) => {
+                const usage = spent.totalTokens === 0 ? {} : { usage: spent };
+                const reason = typeof result?.error === 'string' ? result.error : '';
+
+                if (waited || (lines === 1 && result?.status === 'ERROR' && reason === SIGNED_OUT)) {
+                    return { signedOut: true };
+                }
+
+                if (result === null) {
+                    return { ...endedWithoutResult('agy', exit, (said) => /invalid --json-schema/i.test(said)), ...usage };
+                }
+
+                if (result.status !== 'SUCCESS') {
+                    const lost = sessionId !== null && lines === 1 && NO_CONVERSATION.test(reason);
+
+                    return lost ? { sessionLost: true } : { error: reason === '' ? 'agy gave no reason' : reason, ...usage };
+                }
+
+                return { stopReason: 'end_turn', ...('structured_output' in result ? { output: result.structured_output } : {}), ...usage };
+            }
+        };
+    }
+};
