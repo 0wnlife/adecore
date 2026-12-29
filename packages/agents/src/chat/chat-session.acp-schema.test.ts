@@ -107,6 +107,20 @@ test('a chat whose process is older than what the provider last heard is refused
     await Promise.all([old.session.dispose(), updated.session.dispose()]);
 });
 
+test('a chat whose process takes a schema keeps it after a process of another chat said that it takes none', async () => {
+    const provider = createGrokProvider({});
+    const first = acpChat(provider, { outputSchemas: 'grok', metaVersion: '1.0.45' });
+    await first.ask('hello');
+    const older = acpChat(provider, { metaVersion: '1.0.44' });
+    await older.ask('hello');
+    expect(provider.capabilities.structuredOutput).toBeUndefined();
+
+    expect((await first.ask('answer: {"count":7}', COUNT)).structuredOutput).toEqual({ state: 'valid', value: { count: 7 } });
+    expect(first.cli.started).toHaveLength(1);
+    expect(await older.ask('answer: {"count":7}', COUNT)).toMatchObject({ state: 'error', errorCode: 'output-schema-unsupported' });
+    await Promise.all([first.session.dispose(), older.session.dispose()]);
+});
+
 test('what Grok takes is known for both of its logins once a chat on either started', async () => {
     const provider = createGrokProvider({});
     let changes = 0;

@@ -267,8 +267,8 @@ export function adoptGrokModels(catalog: ModelCatalog, store: AcpCatalogStore | 
 }
 
 /*
- * Grok's login follows the launch's environment, so a chat runs on the provider of its login: the stored one or the key.
- * Both share the catalog and the store, and what either learns is laid over the listed one and told to its listeners.
+ * One provider for both of Grok's logins, since what the CLI can do follows from the executable; `authMethod` in the spec
+ * picks the login of a launch. The account check reads `grok models`, so it tells the listeners itself when those changed.
  */
 export function createGrokProvider(options: AcpVendorOptions = {}): ChatProvider {
     const catalog = shippedAgentCatalog('grok');
