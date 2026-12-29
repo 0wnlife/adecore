@@ -1215,6 +1215,10 @@ describe('ClaudeProtocol', () => {
 
         expect(finals([narration, call, answer])).toEqual([{ type: 'text.final', ref: 'm3:t0' }]);
         expect(finals([narration, call])).toEqual([]);
+
+        // The answer of a turn in a schema is a call too, but the text before it is still what the turn ended on.
+        const inSchema = { type: 'assistant', message: { id: 'm4', content: [{ type: 'tool_use', id: 'toolu_2', name: 'StructuredOutput', input: {} }] } };
+        expect(finals([answer, inSchema])).toEqual([{ type: 'text.final', ref: 'm3:t0' }]);
         expect(finals([narration, call, answer], { subtype: 'error_during_execution', is_error: true })).toEqual([]);
     });
 
@@ -2270,6 +2274,16 @@ describe('the answer of a turn in a schema', () => {
             state: 'done',
             answer: { errors: ['/count: must be integer'], value: { count: 'one' } }
         });
+    });
+
+    test('is not that of a turn before it that ended without a result', () => {
+        const protocol = new ClaudeProtocol(null, () => 0);
+        protocol.beginPrompt('first');
+        protocol.handle(call('first', { count: 'one' }));
+        protocol.handle(refusal('first', '/count: must be integer'));
+        protocol.beginPrompt('second');
+
+        expect(doneOf(protocol, { subtype: 'success' })).not.toHaveProperty('answer');
     });
 
     test('is an error of its own when the CLI gave up asking for it', () => {
