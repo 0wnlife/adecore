@@ -78,8 +78,16 @@ function row(name: string): HTMLElement {
     return [...document.querySelectorAll<HTMLElement>('[role^="menuitem"]')].find((item) => item.textContent?.startsWith(name))!;
 }
 
+function textWithout(element: Element, selector: string): string {
+    const copy = element.cloneNode(true) as Element;
+    copy.querySelectorAll(selector).forEach((hidden) => hidden.remove());
+
+    return copy.textContent ?? '';
+}
+
+/* What a person sees in each open tooltip. */
 function tooltips(): string[] {
-    return [...document.querySelectorAll('[role="tooltip"]')].map((tooltip) => tooltip.textContent ?? '');
+    return [...document.querySelectorAll('[role="tooltip"]')].map((tooltip) => textWithout(tooltip, '.sr-only'));
 }
 
 async function hover(element: HTMLElement): Promise<void> {
@@ -133,6 +141,32 @@ test('the row ends in its fullest window, and hovering it shows every window wit
     expect(tooltips()).toEqual(['Session8%4h 3mWeekly · Claude and GPT71%-']);
 });
 
+test('a screen reader hears each percent once, and what the time counts to', async () => {
+    limits(WORK);
+    await draw(ROWS);
+    await hover(row('Work'));
+
+    const description = document.getElementById(row('Work').getAttribute('aria-describedby')!)!;
+    expect(textWithout(description, '[aria-hidden]')).toBe('SessionResets in 4h 3mWeekly · Claude and GPT');
+    expect([...description.querySelectorAll('[role="progressbar"]')].map((bar) => bar.getAttribute('aria-valuetext'))).toEqual([
+        '8% used, behind an even pace of 19%',
+        '71% used'
+    ]);
+});
+
+test('a window that resets while the menu is open turns empty without a new read', async () => {
+    limits({ ...WORK, windows: [{ ...WORK.windows[0]!, used: 1, resetsAt: NOW + 30_000 }] });
+    await draw(ROWS);
+    await hover(row('Work'));
+    expect(row('Work').textContent).toBe('Work100%');
+    expect(tooltips()).toEqual(['Session100%1m']);
+
+    await act(async () => jest.advanceTimersByTime(MINUTE));
+    expect(row('Work').textContent).toBe('Work0%');
+    expect(row('Work').querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('Session, 0% used');
+    expect(tooltips()).toEqual(['Session0%-']);
+});
+
 test('the arrow keys bring the tooltip of the row they land on', async () => {
     limits({ ...WORK, account: undefined, windows: [WORK.windows[0]!] }, WORK);
     await draw(ROWS);
@@ -157,6 +191,21 @@ test('after a failed read the row shows no ring, and the tooltip gives the last 
     expect(tooltips()[0]).toStartWith('Could not check the limits. Last known numbers, 15m ago.');
     expect(tooltips()[0]).toContain('71%');
     expect(tooltips()[0]).not.toContain('ENOENT');
+});
+
+test('numbers kept after the host did not answer read as last known until new ones come in', async () => {
+    limits(WORK);
+    await draw(ROWS);
+    await hover(row('Work'));
+
+    await act(async () => useUsageStore.getState().failLimits(SCOPE));
+    expect(row('Work').textContent).toBe('Work');
+    expect(tooltips()[0]).toStartWith('Could not check the limits. Last known numbers, 15m ago.');
+    expect(tooltips()[0]).toContain('71%');
+
+    await act(async () => limits(WORK));
+    expect(row('Work').textContent).toBe('Work71%');
+    expect(tooltips()[0]).not.toContain('Last known numbers');
 });
 
 test('an account without numbers says why, and one the host does not read has no tooltip', async () => {

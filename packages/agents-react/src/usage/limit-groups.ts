@@ -10,7 +10,7 @@ import {
 } from '@adecore/agent-contracts';
 import { formatAgo, formatClock, formatWeekdayClock, isSameDay } from '@adecore/ui/format';
 import i18next from 'i18next';
-import { limitsAccountId } from '../agents/account-limits';
+import { currentWindow, limitsAccountId } from '../agents/account-limits';
 import { accountName, accountsOfKind, accountStatusLine } from '../agents/accounts';
 import { PROVIDER_LABELS } from './format';
 
@@ -146,9 +146,9 @@ export function resetAtLabel(resetsAt: number, now: number): string {
     return isSameDay(resetsAt, now) ? formatClock(resetsAt) : formatWeekdayClock(resetsAt);
 }
 
-/* The windows that hold an account back now. One that has reset since it was read is empty again. */
-function runningWindows(account: LimitAccount, now: number): readonly UsageWindow[] {
-    return showsWindows(account.entry) ? account.entry!.windows.filter((window) => window.resetsAt === null || window.resetsAt > now) : [];
+/* The windows that hold an account back, as they stand now; none after a failed read, whose numbers are old. */
+function runningWindows({ entry }: LimitAccount, now: number): readonly UsageWindow[] {
+    return entry === null || entry.unavailable !== null ? [] : entry.windows.map((window) => currentWindow(window, now));
 }
 
 /* How many accounts have a window that is nearly spent. */
@@ -198,6 +198,13 @@ export function checkedAge(entry: UsageLimitsProvider, now: number): number | nu
 
 export function showsWindows(entry: UsageLimitsProvider | null): boolean {
     return entry !== null && entry.windows.length > 0 && (entry.unavailable === null || entry.unavailable.reason === 'failed');
+}
+
+/* A snapshot kept after the host did not answer: every entry reads as one whose own read failed. */
+export function keptLimits(limits: UsageLimitsSnapshot, failed: boolean): UsageLimitsSnapshot {
+    return failed
+        ? { providers: limits.providers.map((entry) => ({ ...entry, unavailable: entry.unavailable ?? { reason: 'failed', message: null } })) }
+        : limits;
 }
 
 /* When the numbers came in and from where: a read of the machine's own, or a turn that reported them. Null before the first read. */

@@ -14,9 +14,8 @@ import { WindowLine } from './LimitsList';
 const MINUTE_MS = 60_000;
 
 /* Every window of an account on a line of its own, in columns as wide as their longest value, so no name is cut off. */
-function AccountWindows({ entry }: { entry: UsageLimitsProvider }) {
+function AccountWindows({ entry, now }: { entry: UsageLimitsProvider; now: number }) {
     useFormatLocale();
-    const now = useNow(MINUTE_MS);
     const note = explain(entry);
 
     return (
@@ -35,7 +34,14 @@ function AccountWindows({ entry }: { entry: UsageLimitsProvider }) {
 }
 
 /* Null for a CLI without a plan to read and for an account the host does not read. */
-function limitsHint(kind: AgentKind, account: string, limits: UsageLimitsSnapshot | null, failed: boolean, t: TFunction<'agent-usage'>): ReactNode {
+function limitsHint(
+    kind: AgentKind,
+    account: string,
+    limits: UsageLimitsSnapshot | null,
+    failed: boolean,
+    now: number,
+    t: TFunction<'agent-usage'>
+): ReactNode {
     if (limits === null) {
         return (USAGE_PROVIDERS as readonly string[]).includes(kind) ? t(failed ? 'limits.unreachable' : 'limits.loading') : null;
     }
@@ -46,7 +52,7 @@ function limitsHint(kind: AgentKind, account: string, limits: UsageLimitsSnapsho
         return null;
     }
 
-    return showsWindows(entry) ? <AccountWindows entry={entry} /> : explain(entry);
+    return showsWindows(entry) ? <AccountWindows entry={entry} now={now} /> : explain(entry);
 }
 
 export interface AccountMenuItemProps {
@@ -83,7 +89,9 @@ export function AccountMenuItem({ kind, account = kind, mark, name, children, va
     const { t } = useTranslation('agent-usage');
     const limits = useUsageLimits();
     const failed = useUsage((usage) => usage.limitsFailed);
-    const hint = disabledReason ?? limitsHint(kind, account, limits, failed, t);
+    // One clock, so the row and its tooltip never tell two different times.
+    const now = useNow(MINUTE_MS);
+    const hint = disabledReason ?? limitsHint(kind, account, limits, failed, now, t);
     // Typing in the menu goes by the name, also past a mark with letters of its own.
     const item = { ...props, label: name, disabled: disabledReason !== null };
 
@@ -92,7 +100,7 @@ export function AccountMenuItem({ kind, account = kind, mark, name, children, va
             {mark}
             <span className="truncate">{name}</span>
             {children}
-            <AccountUsage entry={limitsOfAccount(limits, account)} />
+            <AccountUsage entry={limitsOfAccount(limits, account)} now={now} />
         </span>
     );
 

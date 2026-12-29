@@ -6,6 +6,7 @@ import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AccountDot } from '../agents/AccountDot';
 import { accountName, type AccountEntry } from '../agents/accounts';
+import type { DefaultAccountOf } from './default-account';
 import type { Picked } from './pane-target';
 import { CliMark } from './parts';
 import { accountNote, type ProviderGroups, type ProviderRow, type ProviderSetupStatus } from './provider-groups';
@@ -70,6 +71,7 @@ interface AccountRowsProps {
     entries: readonly AccountEntry[];
     providerName: string;
     picked: string | null;
+    defaultId: string | null;
 
     /* Null while the machine keeps no order, which leaves the rows where they are. */
     onReorder: ((ids: string[]) => void) | null;
@@ -78,7 +80,7 @@ interface AccountRowsProps {
 }
 
 /* The accounts of one CLI. The whole row drags, so the grip has no handlers of its own. */
-function AccountRows({ entries, providerName, picked, onReorder, onPick }: AccountRowsProps) {
+function AccountRows({ entries, providerName, picked, defaultId, onReorder, onPick }: AccountRowsProps) {
     const { t } = useTranslation('agent-providers');
 
     const order = useListReorder({
@@ -121,7 +123,7 @@ function AccountRows({ entries, providerName, picked, onReorder, onPick }: Accou
                     <AccountDot color={entry.account.color} className="size-2.25" />
                 </span>
                 <span className="min-w-0 grow truncate text-sm text-text">{name}</span>
-                {entry.isDefault && <span className="shrink-0 rounded-md bg-surface-active px-1.5 text-xs text-text-muted">{t('list.default')}</span>}
+                {entry.id === defaultId && <span className="shrink-0 rounded-md bg-surface-active px-1.5 text-xs text-text-muted">{t('list.default')}</span>}
                 <Note note={accountNote(entry.status)} />
             </ListRow>
         );
@@ -131,6 +133,7 @@ function AccountRows({ entries, providerName, picked, onReorder, onPick }: Accou
 interface ProviderListProps {
     groups: ProviderGroups;
     current: Picked | null;
+    defaultOf: DefaultAccountOf;
     canAddAccount(kind: AgentKind): boolean;
     /* Whether the list ends in a row that opens the host's page to add a provider. */
     canAddProvider: boolean;
@@ -140,7 +143,7 @@ interface ProviderListProps {
     onReorderAccounts: ((kind: AgentKind, ids: string[]) => void) | null;
 }
 
-export function ProviderList({ groups, current, canAddAccount, canAddProvider, onPick, onReorderAccounts }: ProviderListProps) {
+export function ProviderList({ groups, current, defaultOf, canAddAccount, canAddProvider, onPick, onReorderAccounts }: ProviderListProps) {
     const { t } = useTranslation('agent-providers');
 
     const picksCli = (kind: AgentKind): boolean => (current?.kind === 'cli' || current?.kind === 'install') && current.cli === kind;
@@ -181,6 +184,7 @@ export function ProviderList({ groups, current, canAddAccount, canAddProvider, o
                         entries={entries}
                         providerName={provider.name}
                         picked={current?.kind === 'account' ? current.id : null}
+                        defaultId={defaultOf(provider.kind, entries)}
                         onReorder={onReorderAccounts === null ? null : (ids) => onReorderAccounts(provider.kind, ids)}
                         onPick={(id) => onPick({ kind: 'account', id })}
                     />

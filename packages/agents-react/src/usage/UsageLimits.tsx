@@ -1,5 +1,5 @@
-import type { UsageLimitsSnapshot, UsageProvider } from '@adecore/agent-contracts';
-import { Button, FormError, Icon, SectionLabel, Segmented, Tooltip } from '@adecore/ui';
+import type { UsageProvider } from '@adecore/agent-contracts';
+import { Button, FormError, Icon, SectionLabel, Segmented, Tooltip, useNow } from '@adecore/ui';
 import { ListRestart } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -9,6 +9,8 @@ import { hasSeveralAccounts } from './limit-groups';
 import { LimitCards } from './LimitCards';
 import { useAnswering, useLimitGroups, useUsageLimits } from './limits';
 import { useLimitsRefresh } from './limits-refresh';
+
+const MINUTE_MS = 60_000;
 
 type Filter = UsageProvider | 'all';
 
@@ -20,6 +22,7 @@ export function UsageLimits() {
     const { t } = useTranslation('agent-usage');
     const limits = useUsageLimits();
     const groups = useLimitGroups(limits);
+    const now = useNow(MINUTE_MS);
     const scopeId = useChatScope().id;
     const [filter, setFilter] = useState<Filter>('all');
 
@@ -32,7 +35,7 @@ export function UsageLimits() {
                 <SectionLabel render={<h2 />} className="grow">
                     {t('limits.title')}
                 </SectionLabel>
-                <LimitsRefresh key={scopeId} limits={limits} />
+                <LimitsRefresh key={scopeId} />
                 {filterable && (
                     <Segmented<Filter>
                         value={current}
@@ -47,15 +50,15 @@ export function UsageLimits() {
             </div>
             <p className="text-xs text-text-muted">{t('limits.explain')}</p>
             {limits === null && <p className="text-xs text-text-muted">{t('limits.notRead')}</p>}
-            <LimitCards groups={current === 'all' ? groups : groups.filter((group) => group.kind === current)} />
+            <LimitCards groups={current === 'all' ? groups : groups.filter((group) => group.kind === current)} now={now} />
         </section>
     );
 }
 
-function LimitsRefresh({ limits }: { limits: UsageLimitsSnapshot | null }) {
+function LimitsRefresh() {
     const { t } = useTranslation('agent-usage');
     const answering = useAnswering(useChatScope().transport);
-    const { busy, failed, read } = useLimitsRefresh(limits);
+    const { busy, failed, read } = useLimitsRefresh();
 
     return (
         <div className="flex flex-col items-end gap-1">
