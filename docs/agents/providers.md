@@ -107,6 +107,8 @@ A new chat starts its first turn without waiting for the person's claude.ai conn
 
 Attached pictures (PNG, JPEG, GIF, WebP) go along as `image` blocks in front of the text, up to 32 MB per message, and the CLI scales a large one down itself. The text still names every attachment by path, and other files, HEIC and SVG included, go by path alone.
 
+An [`outputSchema`](/agents/chats#structured-output) goes to the CLI as the SDK's `outputFormat`, which is part of its command line, so other users of the machine can read it there. It holds for the whole process, which is why the capability is `session`. The backend leaves out `$schema`, since the CLI refuses a schema that names draft 2020-12. The answer is the CLI's `StructuredOutput` tool call, and a call the CLI turned down makes the answer `invalid` with the CLI's reasons. A schema the CLI itself refuses, such as one that names a property twice in `required`, ends its process at the start and the turn with `output-schema-refused`.
+
 On Stop, a message sent into the running turn that the CLI has not taken in yet goes back to the queue. With an SDK that lacks the call for this, such a message runs after the Stop.
 
 ### On an API key

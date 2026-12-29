@@ -1,25 +1,21 @@
 import { describe, expect, test } from 'bun:test';
 import type { ChatEvent, ChatInfo, ChatItem, ChatOutputSchema, ChatTurnItem } from '@adecore/agent-contracts';
 import type { BackendEvent, BackendHost, BackendLaunch, TurnInput } from '../backends/backend.ts';
+import { ClaudeBackend } from '../backends/claude-backend.ts';
 import { createGrokProvider } from '../providers/acp-vendors.ts';
 import { ModelCatalog } from '../providers/catalog.ts';
 import type { ChatProvider } from '../providers/provider.ts';
-import * as providers from '../testing/providers.ts';
-import { flush, info } from './chat-session.fixture.test.ts';
+import { fakeClaude } from '../testing/fake-claude.ts';
+import { inProcess } from '../testing/fake-cli.ts';
+import { claudeProvider, codexProvider as plainCodexProvider } from '../testing/providers.ts';
+import { chatWatch, flush, info } from './chat-session.fixture.test.ts';
 import { ChatSession } from './chat-session.ts';
 
 const COUNT: ChatOutputSchema = { type: 'object', properties: { count: { type: 'integer' } }, required: ['count'], additionalProperties: false };
 const WORD: ChatOutputSchema = { type: 'object', properties: { word: { type: 'string' } }, required: ['word'] };
 
-// Neither CLI is given a schema yet, so these two stand in for one that takes it at its start and one that takes it per turn.
-const claudeProvider: ChatProvider = {
-    ...providers.claudeProvider,
-    capabilities: { ...providers.claudeProvider.capabilities, structuredOutput: 'session' }
-};
-const codexProvider: ChatProvider = {
-    ...providers.codexProvider,
-    capabilities: { ...providers.codexProvider.capabilities, structuredOutput: 'turn' }
-};
+// Codex is given no schema yet, so this one stands in for a CLI that takes it per turn.
+const codexProvider: ChatProvider = { ...plainCodexProvider, capabilities: { ...plainCodexProvider.capabilities, structuredOutput: 'turn' } };
 
 interface Started {
     launch: BackendLaunch;
@@ -115,6 +111,13 @@ function chat(
 
 function turnsOf(session: ChatSession): ChatTurnItem[] {
     return session.thread.list().filter((item): item is ChatTurnItem => item.kind === 'turn');
+}
+
+/* Settles once the chat has no open turn, looked at after every change it tells of, so a slow machine only takes longer. */
+async function settled(session: ChatSession, watch: ReturnType<typeof chatWatch>): Promise<ChatTurnItem> {
+    await watch.until(() => session.info.activeTurnId === null);
+
+    return turnsOf(session).at(-1)!;
 }
 
 describe('what comes of a schema', () => {
@@ -494,4 +497,57 @@ describe('a message with a schema', () => {
             expect(run.turns()[0]!.structuredOutput).toEqual({ state: 'valid', value: { count: 6 } });
         });
     }
+});
+
+test('Claude Code gets the schema at its start and its answer reaches the turn', async () => {
+    const watch = chatWatch();
+    const cli = inProcess(fakeClaude);
+    const session = new ChatSession({
+        info: info(),
+        provider: { ...claudeProvider, createBackend: (launch, host) => new ClaudeBackend({ ...launch, spawn: cli.spawn }, host) },
+        env: () => ({}),
+        emit: watch.look,
+        persist: () => undefined,
+        persistSoon: () => undefined
+    });
+
+    const outputSchema = { $schema: 'https://json-schema.org/draft/2020-12/schema', ...COUNT };
+    session.send('answer: {"count":7}', { outputSchema });
+    expect((await settled(session, watch)).structuredOutput).toEqual({ state: 'valid', value: { count: 7 } });
+
+    session.send('refused answer: {"count":"seven"}', { outputSchema });
+    expect((await settled(session, watch)).structuredOutput).toEqual({
+        state: 'invalid',
+        errors: ['Output does not match required schema: /count: must be integer'],
+        value: { count: 'seven' }
+    });
+
+    session.send('hello', { outputSchema });
+    expect((await settled(session, watch)).structuredOutput).toEqual({ state: 'missing' });
+
+    expect(cli.started).toHaveLength(1);
+    expect(cli.started[0]!.argv.filter((arg) => arg.includes('"count"')).map((arg) => JSON.parse(arg.replace(/^--json-schema=/, '')))).toEqual([COUNT]);
+    await session.dispose();
+});
+
+test('a schema Claude Code ends over is refused on the turn, and the next message goes on without it', async () => {
+    const watch = chatWatch();
+    const cli = inProcess(fakeClaude);
+    const session = new ChatSession({
+        info: info(),
+        provider: { ...claudeProvider, createBackend: (launch, host) => new ClaudeBackend({ ...launch, spawn: cli.spawn }, host) },
+        env: () => ({}),
+        emit: watch.look,
+        persist: () => undefined,
+        persistSoon: () => undefined
+    });
+
+    session.send('count', { outputSchema: { ...COUNT, title: 5 } });
+    expect(await settled(session, watch)).toMatchObject({ state: 'error', errorCode: 'output-schema-refused' });
+
+    session.send('hello');
+    const next = await settled(session, watch);
+    expect(next.state).toBe('done');
+    expect(next.errorCode).toBeUndefined();
+    await session.dispose();
 });
