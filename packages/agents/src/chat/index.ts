@@ -29,9 +29,11 @@ export { type SessionFs, type ExternalSession, listClaudeSessions, listCodexSess
 export { limitedTurn, limitResumeAt } from './limit-resume.ts';
 export type { LostWork } from './lost-work.ts';
 export { type BackendAnswer, outputSchemaProblem } from '../output-schema.ts';
+export { type PartialJsonString, readPartialJsonStrings } from './partial-json.ts';
 export { readableAssistantText } from '../readable-text.ts';
 export { searchThreadItems } from './thread-search.ts';
 export { ChatThread } from './thread.ts';
+export type { StreamedToolInput, ToolInputListener } from './tool-input-streams.ts';
 export { type ChatUiSource, type ChatUiHost, type ChatUiDiffRequest, ChatUiRefusal } from './ui-queries.ts';
 export { visualFileName, VisualStore } from './visual-store.ts';
 export { type WakeChat, chatOpener } from './wake-chat.ts';
