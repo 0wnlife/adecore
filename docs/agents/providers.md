@@ -278,6 +278,8 @@ The optional `ChatBackend.stopSubagents(threadIds?)` ends the running turns of t
 
 A CLI that can hold an answer to a JSON Schema says so with `capabilities.structuredOutput`. With `turn` the schema is `outputSchema` on each `TurnInput`, as Codex takes it. With `session` it is `outputSchema` on the `BackendLaunch`. The backend puts what the CLI gave in `answer` on `turn.done`, a `BackendAnswer`: `{ value }`, or `{ errors, value? }` for an answer the CLI itself turned down. Leave it out when there was none. The session checks the value and writes the result on the turn. Where the CLI or its API turns down the schema itself, end the turn as `error` with `schemaRefused: true` and the reason in `error`. A CLI that ends its process over the schema gets the same field on the `exit` event.
 
+An answer to an optional question can come after the turn that asked has ended. `respondQuestion(requestId, answers, outputSchema?)` then gets the schema of that turn. A backend with `turn` that starts a turn for the answer asks for it in that schema, and repeats it as `outputSchema` on the `turn.started` event. The chat has not opened that turn, so without it the answer is never checked.
+
 Not every model of a provider may take a schema, and not every agent says so before it runs:
 
 - `structuredOutput: false` on a model of the catalog refuses a schema on that model. A model without the field follows the provider's capability, and so does one the catalog does not know, since it may be newer.

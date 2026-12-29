@@ -4130,14 +4130,15 @@ export class ChatSession {
 
     /*
      * A turn the chat did not open can answer in a schema too: the one its backend `asked` it in, or that of the process,
-     * such as for a turn about background work.
+     * such as for a turn about background work. Only the first goes on with work a person asked for in it, so only that
+     * turn owes the schema from here.
      */
     private noteSchema(turnId: string, asked: ChatOutputSchema | undefined): void {
         const turn = this.thread.get(turnId);
         const outputSchema = asked ?? (this.launchedSchema === null ? undefined : (JSON.parse(this.launchedSchema) as ChatOutputSchema));
 
         if (outputSchema !== undefined && turn?.kind === 'turn') {
-            this.emit([this.thread.upsert({ ...turn, outputSchema })]);
+            this.emit([this.thread.upsert({ ...turn, outputSchema }), ...(asked === undefined ? [] : [this.thread.patchInfo({ schemaTurnId: turnId })])]);
         }
     }
 
