@@ -1,6 +1,7 @@
 import type { ChatOutputSchema } from '@adecore/agent-contracts';
 import { isRecord } from '@adecore/utils/record';
 import type { BackendAnswer } from '../output-schema.ts';
+import { INVALID_PARAMS } from './json-rpc-transport.ts';
 import { atLeast } from './version.ts';
 
 /*
@@ -92,8 +93,6 @@ export function schemaRoute(
 
     return own !== undefined && spoken === 1 && version !== null && atLeast(version, own.since) ? own.route : null;
 }
-
-const INVALID_PARAMS = -32602;
 
 /* Whether an error on a prompt with a schema is about that schema. Any other prompt it does not take gets the same code, so its text decides. */
 export function refusesSchema(code: number | null, text: string): boolean {
