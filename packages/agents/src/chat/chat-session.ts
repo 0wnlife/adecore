@@ -1483,7 +1483,14 @@ export class ChatSession {
     answer(requestId: string, answers: Record<string, string>): boolean {
         const item = this.thread.get(`question-${requestId}`);
 
-        if (item?.kind !== 'question' || item.state !== 'pending' || this.backend?.respondQuestion(requestId, answers) !== true) {
+        if (item?.kind !== 'question' || item.state !== 'pending') {
+            return false;
+        }
+
+        const asking = item.turnId === null ? undefined : this.thread.get(item.turnId);
+        const outputSchema = asking?.kind === 'turn' ? asking.outputSchema : undefined;
+
+        if (this.backend?.respondQuestion(requestId, answers, outputSchema) !== true) {
             return false;
         }
 
@@ -4091,7 +4098,7 @@ export class ChatSession {
             // The CLI opened this turn itself; it takes a checkpoint like any other, so the card can
             // show what the agent changed while nobody was watching.
             this.turnOpened();
-            this.noteSessionSchema(activeTurnId);
+            this.noteSchema(activeTurnId, event.type === 'turn.started' ? event.outputSchema : undefined);
             void this.checkpoint(activeTurnId);
             this.options.persist();
         }
@@ -4147,12 +4154,17 @@ export class ChatSession {
         this.syncQueueHeld();
     }
 
-    /* A turn the CLI opens by itself answers in the schema of its process as well, such as one about background work. */
-    private noteSessionSchema(turnId: string): void {
+    /*
+     * A turn the chat did not open can answer in a schema too: the one its backend `asked` it in, or that of the process,
+     * such as for a turn about background work. Only the first goes on with work a person asked for in it, so only that
+     * turn owes the schema from here.
+     */
+    private noteSchema(turnId: string, asked: ChatOutputSchema | undefined): void {
         const turn = this.thread.get(turnId);
+        const outputSchema = asked ?? (this.launchedSchema === null ? undefined : (JSON.parse(this.launchedSchema) as ChatOutputSchema));
 
-        if (this.launchedSchema !== null && turn?.kind === 'turn') {
-            this.emit([this.thread.upsert({ ...turn, outputSchema: JSON.parse(this.launchedSchema) as ChatOutputSchema })]);
+        if (outputSchema !== undefined && turn?.kind === 'turn') {
+            this.emit([this.thread.upsert({ ...turn, outputSchema }), ...(asked === undefined ? [] : [this.thread.patchInfo({ schemaTurnId: turnId })])]);
         }
     }
 

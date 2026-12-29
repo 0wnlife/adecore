@@ -153,7 +153,8 @@ export interface UnavailableMcpServer {
 export type BackendEvent =
     | { type: 'turn.accepted'; promptId: string }
     // The CLI opened a turn, for a CLI that says so before the turn's first item; a turn it opened itself runs from here.
-    | { type: 'turn.started' }
+    // `outputSchema` is the one that turn answers in, where the backend asked for a turn the chat has not opened.
+    | { type: 'turn.started'; outputSchema?: ChatOutputSchema }
     // The turn the CLI opened by itself is the wakeup the agent scheduled; for one that came early, only at its end.
     | { type: 'turn.wakeup' }
     // `title` is the name the CLI already has for the thread, as a resumed Codex thread carries it.
@@ -337,7 +338,8 @@ export interface ChatBackend {
     interrupt(stop?: BackendInterrupt): void;
     // False when nothing waits under that id, so the caller can answer the client with an error.
     respondApproval(requestId: string, decision: ApprovalDecision, message?: string): boolean;
-    respondQuestion(requestId: string, answers: Record<string, string>): boolean;
+    // `outputSchema` is that of the turn that asked, for an answer that starts a turn because that one has ended.
+    respondQuestion(requestId: string, answers: Record<string, string>, outputSchema?: ChatOutputSchema): boolean;
     // Pauses, resumes or clears the goal without a turn, for a protocol that has calls for it; what changed arrives as a `goal` event.
     goal?(action: ChatGoalAction): Promise<void>;
     // Ends one command or monitor the CLI runs beside its turns, for a protocol that can name one.
