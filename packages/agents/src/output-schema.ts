@@ -72,8 +72,11 @@ interface Rules extends PlainRules, NestedRules {
 
 type Schema = Rules | boolean;
 
+/* An answer the CLI itself turned down, with its reasons. */
+export type RejectedAnswer = { errors: readonly string[]; value?: unknown };
+
 /* What a backend read as the answer of a turn: the value the CLI gave, or why the CLI itself turned it down. */
-export type BackendAnswer = { value: unknown } | { errors: readonly string[]; value?: unknown };
+export type BackendAnswer = { value: unknown } | RejectedAnswer;
 
 // Say something to a reader or a model and hold nothing back; `format` is one of these in JSON Schema 2020-12 as well.
 const ANNOTATIONS = new Set([
