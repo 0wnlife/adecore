@@ -60,6 +60,8 @@ class AcpPrintBackend implements ChatBackend {
     private state: PrintState;
     // What the chat runs with now, which a change in place moved on from the launch.
     private setup: BackendChange;
+    // Whether this chat's own process answers in a schema either way, over ACP or in the print mode.
+    takesOutputSchema: boolean;
     // Whether the ACP process said that it takes no schema and is an agent the print mode is known to work on.
     private printsSchemas = false;
     // The session as the agent knows it; null while it has none with anything said in it.
@@ -73,6 +75,7 @@ class AcpPrintBackend implements ChatBackend {
         this.spec = spec;
         this.mode = mode;
         this.sessionId = launch.resume;
+        this.takesOutputSchema = launch.outputSchema !== undefined;
         this.setup = { selection: launch.selection, runtimeMode: launch.runtimeMode };
         const state = launch.outputSchema === undefined ? this.onAgent() : this.onRuns(false);
         this.state = state;
@@ -99,6 +102,7 @@ class AcpPrintBackend implements ChatBackend {
             ...this.spec,
             onOutputSchemas: (takes, version) => {
                 this.printsSchemas = !takes && printsOn(this.mode, version);
+                this.takesOutputSchema = takes || this.printsSchemas;
                 this.spec.onOutputSchemas?.(takes, version);
             }
         })(this.launch, {

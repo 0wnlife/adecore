@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { ChatProcess } from '../chat-process.ts';
 import { agentDefaultCatalog } from '../providers/acp-vendors.ts';
-import { fakeAcpWith } from '../testing/fake-acp.ts';
+import { fakeAcpWith, type FakeAcpOptions } from '../testing/fake-acp.ts';
 import { inProcess } from '../testing/fake-cli.ts';
 import { EventLog } from '../testing/watch.ts';
 import type { AcpPrintRequest } from './acp-print-mode.ts';
@@ -19,8 +19,8 @@ const COUNT: TurnInput = {
 };
 
 /* The backend alone, on a fake ACP agent and runs that answer at once. Both processes leave only after the call that ended them. */
-function backendWith() {
-    const agent = inProcess(fakeAcpWith({}));
+function backendWith({ acp = {}, since }: { acp?: FakeAcpOptions; since?: string } = {}) {
+    const agent = inProcess(fakeAcpWith(acp));
     const log = new EventLog<BackendEvent>();
     const requests: AcpPrintRequest[] = [];
     const selection = agentDefaultCatalog().normalize(undefined);
@@ -36,6 +36,7 @@ function backendWith() {
         { name: 'Example', model: (picked) => picked.model },
         {
             acpArgs: ['--acp'],
+            ...(since === undefined ? {} : { since }),
             run: (request) => {
                 requests.push(request);
 
@@ -63,6 +64,21 @@ function backendWith() {
 
     return { backend, requests, selection, events: log.events, until };
 }
+
+test('a process says that it takes a schema when it does over ACP or in the print mode', async () => {
+    const cases = [
+        [{ acp: { version: '1.6.5' }, since: '1.6.5' }, true],
+        [{ acp: { version: '1.6.4' }, since: '1.6.5' }, false],
+        [{ acp: { version: '1.6.4', outputSchemas: 'announced' }, since: '1.6.5' }, true]
+    ] as const;
+
+    for (const [options, takesOutputSchema] of cases) {
+        const { backend } = backendWith(options);
+        await backend.start();
+        expect(backend).toMatchObject({ takesOutputSchema });
+        await backend.dispose();
+    }
+});
 
 test('a change in place holds for the run that follows it, in the session the agent used', async () => {
     const { backend, requests, selection, events, until } = backendWith();
