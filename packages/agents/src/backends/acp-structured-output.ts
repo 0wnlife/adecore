@@ -1,6 +1,7 @@
 import type { ChatOutputSchema } from '@adecore/agent-contracts';
 import { isRecord } from '@adecore/utils/record';
 import type { BackendAnswer } from '../output-schema.ts';
+import { atLeast } from './version.ts';
 
 /*
  * How a prompt asks an ACP agent for an answer in a JSON Schema, and where the end of the turn has it. Every name an agent
@@ -9,6 +10,11 @@ import type { BackendAnswer } from '../output-schema.ts';
 
 /* What the end of a turn says of its schema: an answer, or that the agent could not use the schema itself. */
 export type AcpSchemaEnd = BackendAnswer | { refused: string };
+
+/* An agent may write a field it has nothing for as `null`, which no schema of a turn takes: each has an object at its root. */
+function answered(value: unknown): boolean {
+    return value !== undefined && value !== null;
+}
 
 export interface AcpSchemaRoute {
     // What goes on a `session/prompt` beside the prompt.
@@ -23,7 +29,7 @@ export interface AcpSchemaRoute {
  */
 export const RESPONSE_FORMAT: AcpSchemaRoute = {
     fields: (schema) => ({ responseFormat: { type: 'jsonSchema', schema } }),
-    read: (end) => (isRecord(end) && end.output !== undefined ? { value: end.output } : null)
+    read: (end) => (isRecord(end) && answered(end.output) ? { value: end.output } : null)
 };
 
 /* The part of the proposal an agent announces it with, out of the prompt capabilities of either version. */
@@ -39,7 +45,7 @@ export function announcesSchemas(prompt: unknown): boolean {
 
 /* The field of version 2's idle that holds the answer, for the end of a turn made out of it. */
 export function idleOutput(update: Record<string, unknown>): { output?: unknown } {
-    return update.output === undefined ? {} : { output: update.output };
+    return answered(update.output) ? { output: update.output } : {};
 }
 
 /* A way of the agent's own, which it does not announce, so the version it names has to tell. */
@@ -64,11 +70,28 @@ export const GROK_SCHEMAS: AcpOwnSchemas = {
                 return GROK_BAD_SCHEMA.test(error) ? { refused: error } : { errors: [error] };
             }
 
-            return meta.structuredOutput === undefined ? null : { value: meta.structuredOutput };
+            return answered(meta.structuredOutput) ? { value: meta.structuredOutput } : null;
         }
     },
     since: '1.0.45'
 };
+
+/*
+ * How an agent takes a schema with a prompt over this version of the protocol: as the protocol has it when it says so, else
+ * in a way of its own. An agent that does not know a field ignores it, so `own` counts only for a version that certainly
+ * has it.
+ */
+export function schemaRoute(
+    spoken: 1 | 2,
+    { outputSchemas, version }: { outputSchemas: boolean; version: string | null },
+    own: AcpOwnSchemas | undefined
+): AcpSchemaRoute | null {
+    if (outputSchemas) {
+        return RESPONSE_FORMAT;
+    }
+
+    return own !== undefined && spoken === 1 && version !== null && atLeast(version, own.since) ? own.route : null;
+}
 
 const INVALID_PARAMS = -32602;
 

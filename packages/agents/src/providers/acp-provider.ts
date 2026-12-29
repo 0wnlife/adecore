@@ -117,6 +117,11 @@ export function createAcpProvider(spec: AcpProviderSpec): ChatProvider {
         spec.onCommands?.(commands);
     };
 
+    const onOutputSchemas = (takes: boolean): void => {
+        state.outputSchemasTold(takes);
+        spec.onOutputSchemas?.(takes);
+    };
+
     const probe = (command: readonly string[], env: Record<string, string | undefined>, spawn?: SpawnChatProcess): Promise<AccountReading> =>
         askAcpAccount({
             name: spec.name,
@@ -124,8 +129,10 @@ export function createAcpProvider(spec: AcpProviderSpec): ChatProvider {
             env: { ...env, ...spec.env },
             ...(spec.client ? { client: spec.client } : {}),
             ...(spawn ? { spawn } : {}),
+            ...(spec.outputSchemas ? { outputSchemas: spec.outputSchemas } : {}),
             onSession,
             onAuth,
+            onOutputSchemas,
             onCommands
         });
 
@@ -144,7 +151,7 @@ export function createAcpProvider(spec: AcpProviderSpec): ChatProvider {
         name: spec.name,
         catalog: spec.catalog,
         capabilities: state.capabilities,
-        structuredOutputKnown: () => state.outputSchemasKnown,
+        structuredOutputKnown: () => state.takesOutputSchemas,
         onChange: (listener) => state.onChange(listener),
         command: [spec.command, ...(spec.args ?? [])],
         resumeCommand: spec.resumeCommand ?? '',
@@ -203,10 +210,7 @@ export function createAcpProvider(spec: AcpProviderSpec): ChatProvider {
                 state.modelEffort(model, level);
                 spec.onModelEffort?.(model, level);
             },
-            onOutputSchemas: (takes) => {
-                state.outputSchemasTold(takes);
-                spec.onOutputSchemas?.(takes);
-            },
+            onOutputSchemas,
             onContextReport: () => {
                 state.contextReported();
                 spec.onContextReport?.();

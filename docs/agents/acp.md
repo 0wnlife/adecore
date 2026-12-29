@@ -31,7 +31,7 @@ Put it in the `ProviderRegistry` beside the others. A `kind` is any name the hos
 | `catalog` | The models a person picks from. The selection's slug is the agent's model id, unless `model(selection)` maps it. `null` leaves the choice to the agent. |
 | `env` | Variables set over the launch environment. |
 | `modes` | The agent's mode ids per runtime mode, best first. |
-| `authMethod`, `loginHint` | The method passed to `authenticate` when the agent needs a login, and the error text when there is no method. |
+| `authMethod`, `loginHint` | The method passed to `authenticate` when the agent needs a login, or a function that picks it by the environment of the launch, and the error text when there is no method. |
 | `client` | How the host names itself in `initialize` (`AcpClientInfo`). |
 | `onSession(info)` | What each session offers. See [Models](#models). |
 | `onUsage(report)` | The tokens of every turn that reports them, with session, folder and model. |
@@ -220,11 +220,13 @@ A turn with an [`outputSchema`](/agents/chats#structured-output) needs a field f
 | The protocol's proposal | The agent lists `jsonSchema` under `responseFormat` in its prompt capabilities, over either version | `responseFormat: { type: 'jsonSchema', schema }` | `output` beside the `stopReason` |
 | Grok's own, `outputSchemas` in its spec | Grok 1.0.45 or newer over version 1 | `_meta.outputSchema` | `_meta.structuredOutput`, or why there is none in `_meta.structuredOutputError` |
 
+A `null` in the place of the answer counts as none.
+
 The first is [a proposal](https://github.com/agentclientprotocol/agent-client-protocol/pull/3114) that is not accepted, so its names may still change. No agent is known to follow it yet.
 
-Any other agent takes no schema. An agent ignores a field it does not know without a word, so nothing is sent on a guess: an agent that announces nothing, an older Grok and one that names no version are all refused. The backend does not ask for JSON in the prompt instead.
+Any other agent takes no schema. An agent ignores a field it does not know without a word, so nothing is sent on a guess: an agent that announces nothing, an older Grok and one that names no version or one that is not `x.y.z` are all refused. The backend does not ask for JSON in the prompt instead.
 
-An agent says what it takes only when a process of it starts. Until the first one did, `structuredOutputKnown()` is `false`, and a message with a schema starts the agent to find out. After that `capabilities.structuredOutput` is `turn` or absent, and `onOutputSchemas(takes)` tells the host with each start. Nothing of this is kept in `catalogStore`, since an updated agent may answer otherwise.
+An agent says what it takes only when a process of it starts, for a chat or for the account check. While the last one did not say it takes a schema, `structuredOutputKnown()` is `false` and `capabilities.structuredOutput` is absent, and a message with a schema starts the agent to find out. A no is never final, since the agent may have been updated: every such message asks again, and its turn ends with `output-schema-unsupported` before the prompt goes out when the answer is still no. After a yes the capability is `turn`. A chat whose process started before an update keeps the answer of that process until it starts a new one. `onOutputSchemas(takes)` tells the host with each start. Nothing of this is kept in `catalogStore`, since an updated agent may answer otherwise.
 
 A prompt refused with `-32602` (invalid params) ends the turn with `output-schema-refused` when the message of that error is about the schema, and as any failed turn when it is not. So does a schema Grok says it cannot use. A message that steers the turn with `steer: 'prompt'` carries the schema too.
 

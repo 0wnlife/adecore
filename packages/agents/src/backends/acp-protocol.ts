@@ -427,7 +427,7 @@ export function parseInitialize(result: unknown): AcpAgentCapabilities {
         authMethods: auth.map((method) => method.id),
         auth,
         agent: agent ? { name: agent.name, title: agent.title ?? null, version: agent.version } : null,
-        version: agent?.version ?? filledStr(metaVersion)
+        version: filledStr(agent?.version) ?? filledStr(metaVersion)
     };
 }
 

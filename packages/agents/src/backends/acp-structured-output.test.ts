@@ -2,8 +2,9 @@ import { describe, expect, test } from 'bun:test';
 import type { ChatOutputSchema } from '@adecore/agent-contracts';
 import { run, SPEC, turn, type Frame } from '../testing/acp-backend.fixture.test.ts';
 import { fakeAcpV2With } from '../testing/fake-acp-v2.ts';
-import type { FakeAcpOptions } from '../testing/fake-acp.ts';
+import { fakeAcpWith, type FakeAcpOptions } from '../testing/fake-acp.ts';
 import type { AcpAgentSpec } from './acp-backend.ts';
+import { COPILOT_SESSION_EVENT } from './acp-protocol.ts';
 import { GROK_SCHEMAS } from './acp-structured-output.ts';
 
 const COUNT: ChatOutputSchema = { type: 'object', properties: { count: { type: 'integer' } }, required: ['count'] };
@@ -59,10 +60,15 @@ describe.each(versions)('an agent of version %s that announces `responseFormat`'
     });
 });
 
-test('an answer of `null` is an answer', async () => {
-    const { ends } = await turns([{ text: 'answer: null', schema: { type: 'null' } }], run({ outputSchemas: 'announced' }));
+test.each([
+    ['version 1', () => run({ outputSchemas: 'announced' })],
+    ['version 2', () => run({}, {}, SPEC, fakeAcpV2With({ outputSchemas: true }))],
+    ['Grok', () => grok()]
+])('an answer of `null` is none: %s', async (_agent, start) => {
+    const { ends } = await turns([{ text: 'answer: null', schema: COUNT }], start());
 
-    expect(ends[0]).toMatchObject({ answer: { value: null } });
+    expect(ends[0]).toMatchObject({ state: 'done' });
+    expect(ends[0]).not.toHaveProperty('answer');
 });
 
 test('invalid params refuse the schema only when they are about it and the prompt had one', async () => {
@@ -142,16 +148,85 @@ test('an agent that takes no schema says so in its handshake, and a turn with on
         [{ metaVersion: '1.0.45' }, GROK, true],
         [{ version: '1.2.0' }, GROK, true],
         [{ metaVersion: '1.0.44' }, GROK, false],
-        [{ metaVersion: '' }, GROK, false]
+        [{ metaVersion: '' }, GROK, false],
+        [{ version: '' }, GROK, false],
+        [{ version: '1.0' }, GROK, false],
+        [{ version: 'dev' }, GROK, false],
+        [{ version: '', metaVersion: '1.0.45' }, GROK, true]
     ];
 
     for (const [options, spec, takes] of cases) {
         const told: boolean[] = [];
         const fake = run(options, {}, { ...spec, onOutputSchemas: (value) => told.push(value) });
-        const { ends, prompts: sent } = await turns([{ text: 'hello', schema: COUNT }], fake);
-
+        await fake.backend.start();
         expect([options, told]).toEqual([options, [takes]]);
-        expect(sent).toHaveLength(takes ? 1 : 0);
-        expect(ends[0]?.state).toBe(takes ? 'done' : 'error');
+        const send = () => fake.backend.sendTurn({ ...turn('hello'), outputSchema: COUNT });
+
+        if (takes) {
+            send();
+            expect((await fake.next('turn.done')).state).toBe('done');
+        } else {
+            expect(send).toThrow(expect.objectContaining({ code: 'output-schema-unsupported' }));
+        }
+
+        expect(prompts(fake.sent)).toHaveLength(takes ? 1 : 0);
+        await fake.backend.dispose();
     }
+});
+
+/* An agent whose answers to `session/prompt` the test sends itself. */
+async function scripted(spec: AcpAgentSpec) {
+    const agent = fakeAcpWith({ outputSchemas: 'announced' });
+    let out: (frame: Record<string, unknown>) => void = () => undefined;
+
+    const fake = run({}, {}, spec, (io) => {
+        const program = agent(io);
+        out = (frame) => io.out({ jsonrpc: '2.0', ...frame });
+
+        return {
+            onLine: (line) => {
+                if ((JSON.parse(line) as Frame).method !== 'session/prompt') {
+                    program.onLine(line);
+                }
+            }
+        };
+    });
+
+    await fake.backend.start();
+    const requests = () => fake.sent.filter((frame) => frame.method === 'session/prompt');
+
+    return {
+        ...fake,
+        requests,
+        say: (method: string, params: Record<string, unknown>) => out({ method, params }),
+        answer: (index: number, result: Record<string, unknown>) => out({ id: requests()[index]?.id, result })
+    };
+}
+
+test('a turn of Copilot with a schema waits past its idle for the response that has the answer', async () => {
+    const fake = await scripted({ ...SPEC, kind: 'copilot' });
+    fake.backend.sendTurn({ ...turn('count'), outputSchema: COUNT });
+    const { sessionId } = fake.requests()[0]!.params!;
+    fake.say(COPILOT_SESSION_EVENT, { sessionId, type: 'assistant.turn_start' });
+    fake.say(COPILOT_SESSION_EVENT, { sessionId, type: 'assistant.idle' });
+    fake.answer(0, { stopReason: 'end_turn', output: { count: 7 } });
+
+    expect(await fake.next('turn.done')).toMatchObject({ state: 'done', answer: { value: { count: 7 } } });
+    expect(fake.events.some((event) => event.type === 'background.started')).toBe(false);
+    await fake.backend.dispose();
+});
+
+test('a message that steers a turn carries its schema, and the last response has the answer', async () => {
+    const fake = await scripted({ ...SPEC, steer: 'prompt' });
+    fake.backend.sendTurn({ ...turn('count'), outputSchema: COUNT });
+    const steered = fake.backend.steerTurn!(turn('and these'));
+    expect(prompts(fake.sent).map((params) => params.responseFormat)).toEqual(Array.from({ length: 2 }, () => ({ type: 'jsonSchema', schema: COUNT })));
+
+    fake.answer(0, { stopReason: 'end_turn', output: { count: 1 } });
+    expect(await steered).toBe(true);
+    fake.answer(1, { stopReason: 'end_turn', output: { count: 7 } });
+
+    expect(await fake.next('turn.done')).toMatchObject({ state: 'done', answer: { value: { count: 7 } } });
+    expect(fake.events.filter((event) => event.type === 'turn.done')).toHaveLength(1);
+    await fake.backend.dispose();
 });
