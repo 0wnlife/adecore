@@ -677,11 +677,38 @@ test('Codex gets the schema with the turn and its final message is the answer', 
     session.send('answer: Seven.', { outputSchema: COUNT });
     expect((await settled(session, watch)).structuredOutput).toMatchObject({ state: 'invalid', value: 'Seven.' });
 
+    // Only what Codex said on the way, and nothing after it.
+    session.send('answer:', { outputSchema: COUNT });
+    expect((await settled(session, watch)).structuredOutput).toEqual({ state: 'missing' });
+
     session.send('hello');
     expect((await settled(session, watch)).structuredOutput).toBeUndefined();
 
     expect(cli.started).toHaveLength(1);
-    expect(requests.filter(({ method }) => method === 'turn/start').map(({ params }) => params.outputSchema)).toEqual([COUNT, COUNT, undefined]);
+    expect(requests.filter(({ method }) => method === 'turn/start').map(({ params }) => params.outputSchema)).toEqual([COUNT, COUNT, COUNT, undefined]);
+    await session.dispose();
+});
+
+test('a goal on Codex takes no schema, and is neither set nor resumed by a message with one', async () => {
+    const requests: NonNullable<FakeCodexOptions['requests']> = [];
+    const cli = inProcess(fakeCodexWith({ requests }));
+    const watch = chatWatch();
+    const session = codexSession(cli.spawn, null, {}, watch.look);
+    session.send('hello');
+    await settled(session, watch);
+    const before = requests.length;
+
+    for (const text of ['/goal steps:2', '/goal resume']) {
+        session.send(text, { outputSchema: COUNT });
+        expect(await settled(session, watch)).toMatchObject({ state: 'error', errorCode: 'output-schema-unsupported' });
+    }
+
+    expect(requests.slice(before)).toEqual([]);
+    expect(session.info.goal).toBeUndefined();
+
+    // Asking for the goal starts no goal turn, so it is answered as ever.
+    session.send('/goal', { outputSchema: COUNT });
+    expect(await settled(session, watch)).toMatchObject({ state: 'done', structuredOutput: { state: 'missing' } });
     await session.dispose();
 });
 

@@ -315,10 +315,15 @@ export function fakeCodexWith(options: FakeCodexOptions): FakeCli {
                 return;
             }
 
-            // With a schema the final message is the answer and nothing around it.
+            // With a schema the final message is the answer and nothing around it; `answer:` alone ends without one.
             if (text.startsWith('answer:') && typeof params.outputSchema === 'object') {
+                const answer = text.slice('answer:'.length).trim();
                 agentMessage('looking into it', 'commentary');
-                agentMessage(text.slice('answer:'.length).trim());
+
+                if (answer !== '') {
+                    agentMessage(answer);
+                }
+
                 turnCompleted('completed');
 
                 return;

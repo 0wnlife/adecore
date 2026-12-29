@@ -59,6 +59,50 @@ test.each(['answer', 'stop'] as const)('an asynchronous Codex question survives 
     }
 });
 
+test('the answer to a question that outlived its turn goes on in the schema of that turn', async () => {
+    const outputSchema = { type: 'object', properties: { count: { type: 'integer' } }, required: ['count'], additionalProperties: false };
+    const requests: NonNullable<FakeCodexOptions['requests']> = [];
+    let complete = () => {};
+
+    const fake = inProcess((io) =>
+        fakeCodexWith({ requests })({
+            ...io,
+            out: (frame) => {
+                if (isRecord(frame) && frame.method === 'turn/started') {
+                    const params = frame.params as { threadId: string; turn: { id: string } };
+
+                    complete = () =>
+                        io.out({ method: 'turn/completed', params: { threadId: params.threadId, turn: { id: params.turn.id, status: 'completed' } } });
+                }
+
+                io.out(frame);
+            }
+        })
+    );
+
+    const session = codexSession(fake.spawn);
+
+    try {
+        session.send('async: How many?', { outputSchema });
+        await flush();
+        complete();
+        await flush();
+        expect(session.info).toMatchObject({ status: 'needs-you', activeTurnId: null });
+
+        const question = session.thread.find('question', () => true)!;
+        expect(session.answer(question.requestId, { '0': 'answer: {"count":7}' })).toBe(true);
+        await flush();
+
+        expect(requests.filter((frame) => frame.method === 'turn/start').map((frame) => frame.params?.outputSchema)).toEqual([outputSchema, outputSchema]);
+        expect(session.thread.list().flatMap((item) => (item.kind === 'turn' ? [[item.origin, item.outputSchema, item.structuredOutput]] : []))).toEqual([
+            ['user', outputSchema, { state: 'missing' }],
+            ['agent', outputSchema, { state: 'valid', value: { count: 7 } }]
+        ]);
+    } finally {
+        await session.dispose();
+    }
+});
+
 function codexChat(runtimeMode: RuntimeMode, version: string | null) {
     const requests: Frame[] = [];
 
