@@ -162,12 +162,22 @@ export type ChatOutputSchema = z.infer<typeof ChatOutputSchemaSchema>;
  * What a finished turn answered in its schema. `valid` has the `value`, which the host checked itself. `invalid` has what
  * was wrong with it in `errors`, and the `value` when there was one to show. `missing` is a turn that ended without one.
  */
-export const ChatStructuredOutputSchema = z.object({
-    state: openValues(z.enum(['valid', 'invalid', 'missing']), 'ChatStructuredOutputState'),
-    value: z.unknown().optional(),
-    errors: z.array(z.string()).optional()
-});
+export const ChatStructuredOutputSchema = openUnion(
+    z.discriminatedUnion('state', [
+        z.object({ state: z.literal('valid'), value: z.unknown() }),
+        z.object({ state: z.literal('invalid'), errors: z.array(z.string()), value: z.unknown().optional() }),
+        z.object({ state: z.literal('missing') })
+    ]),
+    'ChatStructuredOutput',
+    { tag: 'state', base: [] }
+);
 export type ChatStructuredOutput = z.infer<typeof ChatStructuredOutputSchema>;
+
+/* An outcome of a newer host that this version cannot read, as `readTolerant` keeps it on its turn. No host sends one. */
+export interface ChatUnknownStructuredOutput {
+    readonly state: 'unknown';
+    readonly raw: Readonly<Record<string, unknown>>;
+}
 
 /*
  * Why a turn failed, where a host acts on the reason. `output-schema-unsupported`: the provider or the model takes no
