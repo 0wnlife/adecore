@@ -24,7 +24,6 @@ import { ChatError } from '../chat-error.ts';
 import { ChatChild } from '../chat-process.ts';
 import { systemClock, type Clock } from '../clock.ts';
 import { errorText } from '../error-text.ts';
-import { olderThan } from './acp-backend.ts';
 import type {
     ApprovalDecision,
     BackendChange,
@@ -40,6 +39,7 @@ import { ClaudeProtocol, type ClaudeAnswer } from './claude-protocol.ts';
 import { claudeEffort, claudeEnv, claudeModel, claudePermissionMode, claudeSettings, promptPrefix } from './claude.ts';
 import { cliMcpHeaders } from './cli-mcp.ts';
 import { buildUserMessage, lastSkillToken } from './input.ts';
+import { olderThan } from './version.ts';
 
 // How long the messages of a CLI that exited may still take through the SDK.
 const EXIT_DRAIN_MS = 500;

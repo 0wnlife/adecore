@@ -933,10 +933,16 @@ export class ChatSession {
         return read.schema;
     }
 
-    /* Why this provider on this model takes no schema; null when it does, or has yet to say. */
+    /*
+     * Why this provider on this model takes no schema; null when it does, or has yet to say. Once the process has
+     * `started` its own word counts: the provider knows only what the latest process of any chat said.
+     */
     private schemaRefusal(model: string, started: boolean): ChatError | null {
         const { provider } = this.options;
-        const support = outputSchemaSupport(provider, model, started);
+        const takes = started ? this.backend?.takesOutputSchema : undefined;
+        const capabilities =
+            takes === undefined ? provider.capabilities : { ...provider.capabilities, structuredOutput: takes ? ('turn' as const) : undefined };
+        const support = outputSchemaSupport({ ...provider, capabilities }, model, started);
 
         if (support === 'supported' || support === 'unknown') {
             return null;

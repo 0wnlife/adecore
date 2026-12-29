@@ -237,7 +237,8 @@ describe('a turn the agent opened, which the next message closes', () => {
 
 describe('a schema that is refused', () => {
     test('on a CLI that takes none, before anything starts', () => {
-        const run = chat(createGrokProvider({}));
+        const { structuredOutput: _none, ...capabilities } = codexProvider.capabilities;
+        const run = chat({ ...codexProvider, capabilities });
 
         expect(() => run.session.send('count', { outputSchema: COUNT })).toThrow(expect.objectContaining({ code: 'output-schema-unsupported' }));
         expect(run.started).toHaveLength(0);
@@ -363,12 +364,14 @@ describe('a schema on a model that takes none', () => {
 test('a host can ask beforehand whether a model takes a schema', () => {
     const catalog = modelCatalog();
     const { provider: late, announce } = lateProvider('turn');
+    const { structuredOutput: _none, ...capabilities } = codexProvider.capabilities;
     const ask = (provider: ChatProvider, started = false) =>
         ['yes', 'unsaid', 'no'].map((model) => outputSchemaSupport({ ...provider, catalog }, model, started));
 
     expect(ask(codexProvider)).toEqual(['supported', 'supported', 'unsupported-model']);
     expect(ask({ ...codexProvider, structuredOutputByModel: true })).toEqual(['supported', 'unsupported-model', 'unsupported-model']);
-    expect(ask(createGrokProvider({}))).toEqual(['unsupported-provider', 'unsupported-provider', 'unsupported-model']);
+    expect(ask({ ...codexProvider, capabilities })).toEqual(['unsupported-provider', 'unsupported-provider', 'unsupported-model']);
+    expect(ask(createGrokProvider({}))).toEqual(['unknown', 'unknown', 'unsupported-model']);
     expect(ask(late)).toEqual(['unknown', 'unknown', 'unsupported-model']);
     expect(ask(late, true)).toEqual(['unsupported-provider', 'unsupported-provider', 'unsupported-model']);
     announce();

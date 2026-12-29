@@ -281,7 +281,7 @@ function typeOf(value: unknown): string {
 }
 
 /* As much of a text as an error holds, without half a character at its end. Of a megabyte only the start is looked at. */
-function clipped(text: string): string {
+export function clipped(text: string): string {
     return clipText(text.slice(0, MAX_ERROR_LENGTH * 2), MAX_ERROR_LENGTH);
 }
 

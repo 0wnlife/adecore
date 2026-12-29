@@ -326,6 +326,9 @@ export type BackgroundOutput = Omit<ChatBackgroundOutputResult, 'ended'>;
 export interface ChatBackend {
     readonly acknowledgesTurns?: boolean;
     readonly running: boolean;
+    // Whether this process takes a JSON Schema with each turn, once `start` resolved, for an agent whose processes can
+    // differ in it. It then counts over the provider's `structuredOutput`; absent leaves it to that.
+    readonly takesOutputSchema?: boolean;
     // The CLI's process while it runs, so the process panel can put its tree under the node.
     readonly pid: number | null;
     // Starts the process if it has not started; resolves once the CLI can take a turn. Rejects with an `AgentTimeoutError` where the CLI stayed silent.
