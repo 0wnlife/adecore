@@ -230,6 +230,18 @@ describe('StreamTail', () => {
         expect(await tailOf(`before\n${long}\nat main\n`)).toBe(`${long.slice(0, 1992)}\nat main`);
     });
 
+    test('keeps an error printed over a line the CLI kept redrawing', async () => {
+        const progress = Array.from({ length: 1000 }, (_, i) => `working ${i}\r`).join('');
+        const told = await tailOf(progress, 'Error: refused\n');
+
+        expect(told).toEndWith('\nError: refused');
+        expect(told!.split('\n')).toHaveLength(10);
+    });
+
+    test('takes a carriage return with its line feed as one line break, also over two chunks', async () => {
+        expect(await tailOf('first\r\nsecond\r', '\nthird\r\n')).toBe('first\nsecond\nthird');
+    });
+
     test('says nothing for a stream of only whitespace', async () => {
         const tail = new StreamTail(
             new ReadableStream<Uint8Array>({
