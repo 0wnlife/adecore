@@ -7,6 +7,7 @@ import { isRecord } from '@adecore/utils/record';
 import type { z } from 'zod';
 import type { ApprovalDecision, BackendHost, BackendLaunch } from '../backends/backend.ts';
 import { errorText } from '../error-text.ts';
+import type { BackendAnswer } from '../output-schema.ts';
 import {
     API_TOOL_NAMES,
     API_TOOLS,
@@ -116,13 +117,26 @@ export class ApiLimitError extends Error {
     }
 }
 
-/* The end of every turn, whatever ended it; a stopped turn carries no error and no limit. */
-export function endTurn(host: BackendHost, controller: AbortController, failure: string | undefined, limit?: ChatTurnLimit): void {
+interface TurnEnd {
+    /* Why the turn failed, as a person reads it; absent on one that did not. */
+    failure?: string;
+    limit?: ChatTurnLimit;
+    /* The API turned down the JSON Schema of the turn. */
+    schemaRefused?: boolean;
+    /* What the model gave in the schema of the turn. */
+    answer?: BackendAnswer;
+}
+
+/* The end of every turn, whatever ended it; a stopped turn carries no error, no limit and no answer. */
+export function endTurn(host: BackendHost, controller: AbortController, { failure, limit, schemaRefused, answer }: TurnEnd): void {
+    const { aborted } = controller.signal;
+
     host.onEvent({
         type: 'turn.done',
-        state: controller.signal.aborted ? 'aborted' : failure ? 'error' : 'done',
+        state: aborted ? 'aborted' : failure ? 'error' : 'done',
         costUsd: 0,
-        ...(failure && !controller.signal.aborted ? { error: failure, ...(limit === undefined ? {} : { limit }) } : {})
+        ...(failure && !aborted ? { error: failure, ...(limit === undefined ? {} : { limit }), ...(schemaRefused === true ? { schemaRefused } : {}) } : {}),
+        ...(failure || aborted || answer === undefined ? {} : { answer })
     });
 }
 

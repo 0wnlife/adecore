@@ -228,6 +228,25 @@ The model gets project tools: list, read, search, edit and write files under the
 
 `hostTools(launch, host)` returns `ApiHostTools` offered beside the project tools, such as those of your own MCP server, or `null`. Each `ApiToolDefinition` is a name, a description and a JSON schema. A call to one of them runs without an approval card in every mode, so check each call where you answer it, and return its outcome. No host tool may take the name of a project tool in `API_TOOLS` (`read_file`, `write_file`, `run_command` and the rest): the turn fails rather than let it skip that tool's approval. `close()` runs when the backend is disposed.
 
+An [`outputSchema`](/agents/chats#structured-output) goes along as `response_format` with `type: 'json_schema'` and `strict: true`. The models of such an API differ in whether they take one, so `createApiChatProvider` sets `structuredOutputByModel`: only a model with `structuredOutput: true` in your catalog is given a schema, and every other one is refused with `output-schema-unsupported` before a request goes out. Write `false` on the rest, as a client reads a model without the field as one that follows the provider:
+
+```ts
+models.map((model) => ({
+    slug: model.id,
+    name: model.name,
+    profile: model.id,
+    tools: model.capabilities.tool_calling === true,
+    structuredOutput: model.capabilities.structured_output === true
+}));
+```
+
+Set it only where the API documents the `json_schema` format for that model, streamed and together with tools. JSON mode (`json_object`) is not enough, and the backend never falls back to it or to asking for JSON in the prompt.
+
+- The format goes with every request of the turn, tools included, since only the answer shows which round was the last. The message that asks for no tool is the answer. Text beside a tool call is not.
+- A strict API takes a smaller part of JSON Schema than [the host does](/agents/chats#structured-output), and the backend sends the schema as it is. OpenAI wants `"additionalProperties": false` on every object, every property in `required` and at most 10 levels, and refuses `allOf` and `not`. For an optional property, list it in `required` and let its type include `null`.
+- An API that turns the schema down with a 400 or 422 ends the turn with `output-schema-refused`, and `httpError` is not asked. The backend looks in the body only for `invalid_json_schema`, `response_format` and `json_schema`, and shows or logs none of it. An API that words it another way, or reports it inside the stream, ends the turn as any other failed request.
+- A model that declines (`refusal`) shows that as its reply, and the result is `missing`. An answer cut off by its length fails the turn.
+
 `nanoGptVendorOf(slug)` names who made a NanoGPT model, for a picker that groups by vendor: the publisher before the slash under one spelling, else the family the slug starts with, else `Other`.
 
 ## An MCP server on a CLI's command line
