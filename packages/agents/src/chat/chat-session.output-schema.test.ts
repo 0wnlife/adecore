@@ -649,8 +649,16 @@ test('a schema Claude Code ends over is refused on the turn, and the next messag
         persistSoon: () => undefined
     });
 
-    session.send('count', { outputSchema: { ...COUNT, title: 5 } });
-    expect(await settled(session, watch)).toMatchObject({ state: 'error', errorCode: 'output-schema-refused' });
+    // The CLI names every problem on one line, which is longer than what a note keeps of it.
+    const properties = Object.fromEntries(Array.from({ length: 60 }, (_, i) => [`property-number-${i}`, { title: i }]));
+
+    for (const outputSchema of [
+        { ...COUNT, title: 5 },
+        { type: 'object', properties }
+    ]) {
+        session.send('count', { outputSchema });
+        expect(await settled(session, watch)).toMatchObject({ state: 'error', errorCode: 'output-schema-refused' });
+    }
 
     session.send('hello');
     const next = await settled(session, watch);
