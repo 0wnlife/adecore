@@ -166,6 +166,25 @@ export interface AcpUsageReport extends AcpTurnUsage {
     model: string;
 }
 
+/* Tells the host what the end of a prompt says it spent. A host that fails to keep it costs the record, never the end of the turn. */
+export function reportAcpUsage(
+    { name, onUsage }: Pick<AcpAgentSpec, 'name' | 'onUsage'>,
+    result: unknown,
+    turn: Pick<AcpUsageReport, 'sessionId' | 'cwd' | 'model'>
+): void {
+    const usage = onUsage === undefined ? null : promptUsageOf(result);
+
+    if (usage === null) {
+        return;
+    }
+
+    try {
+        onUsage?.({ ...usage, ...turn });
+    } catch (error) {
+        console.warn(`Could not keep the usage of a ${name} turn:`, errorText(error));
+    }
+}
+
 // What `initialize` and a session request may take; a prompt and a login wait for as long as the agent runs.
 const REQUEST_TIMEOUT_MS = 60_000;
 
@@ -1887,19 +1906,9 @@ class AcpBackend implements ChatBackend {
         this.emit({ type: 'exit', exitCode, ...(stderr === null ? {} : { stderr }), ...(signal === null ? {} : { signal }) });
     }
 
-    /* A canceled turn still spent what it reports. A host that fails to keep it costs the record, never the end of the turn. */
+    /* A canceled turn still spent what it reports. */
     private report(result: unknown): void {
-        const usage = this.spec.onUsage === undefined ? null : promptUsageOf(result);
-
-        if (usage === null) {
-            return;
-        }
-
-        try {
-            this.spec.onUsage?.({ ...usage, sessionId: this.sessionId, cwd: this.launch.cwd, model: this.model ?? this.selection.model });
-        } catch (error) {
-            console.warn(`Could not keep the usage of a ${this.spec.name} turn:`, errorText(error));
-        }
+        reportAcpUsage(this.spec, result, { sessionId: this.sessionId, cwd: this.launch.cwd, model: this.model ?? this.selection.model });
     }
 
     private emitAll(events: BackendEvent[]): void {

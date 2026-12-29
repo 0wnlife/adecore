@@ -1,4 +1,4 @@
-import { ChatChild, KILL_GRACE_MS, readStreamLines, spawnChatProcess, type SpawnChatProcess } from '../chat-process.ts';
+import { ChatChild, KILL_GRACE_MS, processGroupAlive, readStreamLines, spawnChatProcess, type SpawnChatProcess } from '../chat-process.ts';
 import { errorText } from '../error-text.ts';
 import type { AcpPrintEnd, AcpPrintExit, AcpPrintLine, AcpPrintRun, AcpPrintUpdate } from './acp-print-mode.ts';
 
@@ -11,7 +11,7 @@ interface PrintRunOptions {
     cwd: string;
     env: Record<string, string>;
     spawn?: SpawnChatProcess;
-    // Each time a line names the session of the run.
+    // Once, at the first line that names the session of the run. A later id is another agent's, such as a subagent's own.
     onSession(sessionId: string): void;
     onUpdate(update: AcpPrintUpdate): void;
     // Once, after everything else the run said.
@@ -55,6 +55,7 @@ export class PrintRun {
     private readonly options: PrintRunOptions;
     private readonly child: ChatChild;
     private readonly reading: Promise<void>;
+    private named = false;
 
     /* Throws where the process does not start. */
     constructor(options: PrintRunOptions) {
@@ -121,7 +122,8 @@ export class PrintRun {
             return;
         }
 
-        if (said.session !== undefined) {
+        if (said.session !== undefined && !this.named) {
+            this.named = true;
             this.options.onSession(said.session);
         }
 
@@ -144,14 +146,24 @@ export class PrintRun {
         this.options.onEnd(end);
     }
 
-    /* `ChatChild.end` does nothing once the agent left by itself, so what it left behind is ended here. */
+    /*
+     * `ChatChild.end` does nothing once the agent left by itself, so what it left behind is ended here. Only a group that
+     * still has a process in it is signaled: the agent's own pid is free by now, and on Windows, where there are no groups,
+     * it may already be another program's.
+     */
     private endLeftovers(): void {
-        if (this.child.signaled) {
+        const { pid, process } = this.child;
+
+        if (this.child.signaled || !processGroupAlive(pid)) {
             return;
         }
 
-        const { process } = this.child;
         process.kill('SIGTERM');
-        setTimeout(() => process.kill('SIGKILL'), KILL_GRACE_MS).unref?.();
+
+        setTimeout(() => {
+            if (processGroupAlive(pid)) {
+                process.kill('SIGKILL');
+            }
+        }, KILL_GRACE_MS).unref?.();
     }
 }

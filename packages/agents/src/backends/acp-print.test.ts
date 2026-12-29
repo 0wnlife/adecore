@@ -6,7 +6,7 @@ import { inProcess } from '../testing/fake-cli.ts';
 import { EventLog } from '../testing/watch.ts';
 import type { AcpPrintRequest } from './acp-print-mode.ts';
 import { createAcpPrintBackend } from './acp-print.ts';
-import type { BackendEvent, TurnInput } from './backend.ts';
+import type { BackendEvent, BackendLaunch, TurnInput } from './backend.ts';
 
 const COUNT: TurnInput = {
     promptId: 'p1',
@@ -18,18 +18,26 @@ const COUNT: TurnInput = {
     outputSchema: { type: 'object' }
 };
 
+const { outputSchema: _schema, ...PLAIN } = COUNT;
+
 /* The backend alone, on a fake ACP agent and runs that answer at once. Both processes leave only after the call that ended them. */
-function backendWith({ acp = {}, since }: { acp?: FakeAcpOptions; since?: string } = {}) {
+function backendWith({
+    acp = {},
+    since,
+    launch = {},
+    onAgentStart
+}: { acp?: FakeAcpOptions; since?: string; launch?: Partial<BackendLaunch>; onAgentStart?(): void } = {}) {
     const agent = inProcess(fakeAcpWith(acp));
     const log = new EventLog<BackendEvent>();
     const requests: AcpPrintRequest[] = [];
+    const signals: string[] = [];
     const selection = agentDefaultCatalog().normalize(undefined);
 
     const run = (onExit: (code: number | null) => void): ChatProcess => ({
         pid: 99_999_999,
         stdin: { write: () => 0, flush: () => 0, end: () => setImmediate(() => onExit(0)) },
         stdout: new ReadableStream({ start: (controller) => controller.close() }),
-        kill: () => undefined
+        kill: (signal) => void signals.push(signal)
     });
 
     const backend = createAcpPrintBackend(
@@ -55,14 +63,23 @@ function backendWith({ acp = {}, since }: { acp?: FakeAcpOptions; since?: string
             generation: 1,
             instructions: null,
             resumeNote: null,
-            spawn: (launch) => (launch.command.includes('--acp') ? agent.spawn(launch) : run(launch.onExit))
+            spawn: (started) => {
+                if (!started.command.includes('--acp')) {
+                    return run(started.onExit);
+                }
+
+                onAgentStart?.();
+
+                return agent.spawn(started);
+            },
+            ...launch
         },
         { onEvent: (event) => log.push(event) }
     );
 
     const until = (type: BackendEvent['type']): Promise<void> => log.until((events) => events.some((event) => event.type === type));
 
-    return { backend, requests, selection, events: log.events, until };
+    return { backend, requests, signals, selection, events: log.events, until };
 }
 
 test('a process says that it takes a schema when it does over ACP or in the print mode', async () => {
@@ -83,12 +100,11 @@ test('a process says that it takes a schema when it does over ACP or in the prin
 test('a change in place holds for the run that follows it, in the session the agent used', async () => {
     const { backend, requests, selection, events, until } = backendWith();
     await backend.start();
-    const { outputSchema: _schema, ...plain } = COUNT;
 
     // The host hears of a session once something was said in it.
     const named = (): Array<string | null> => events.flatMap((event) => (event.type === 'session' ? [event.agentSessionId] : []));
     expect(new Set(named())).toEqual(new Set([null]));
-    backend.sendTurn(plain);
+    backend.sendTurn(PLAIN);
     const session = named().at(-1);
     expect(session).toBeString();
     await until('turn.done');
@@ -99,6 +115,51 @@ test('a change in place holds for the run that follows it, in the session the ag
     await until('turn.done');
     expect(requests).toMatchObject([{ runtimeMode: 'supervised', sessionId: session }]);
     await backend.dispose();
+    expect(backend.running).toBe(false);
+});
+
+test('a session that only heard a compact is not the one a run goes on in', async () => {
+    const { backend, requests, events, until } = backendWith();
+    await backend.start();
+    backend.compact();
+    backend.sendTurn(COUNT);
+    await until('turn.done');
+    expect(requests).toMatchObject([{ sessionId: null }]);
+    expect(events.some((event) => event.type === 'session' && event.agentSessionId !== null)).toBe(false);
+    await backend.dispose();
+});
+
+test('a run whose process group is gone gets no signal, since its pid may be another program by now', async () => {
+    const { backend, signals, until } = backendWith();
+    await backend.start();
+    backend.sendTurn(COUNT);
+    await until('turn.done');
+    expect(signals).toEqual([]);
+    await backend.dispose();
+});
+
+test('a plain turn on a process started for a schema whose session is gone ends with that', async () => {
+    const { backend, events, until } = backendWith({ launch: { resume: 'gone', outputSchema: COUNT.outputSchema! } });
+    await backend.start();
+    backend.sendTurn(PLAIN);
+    await until('turn.done');
+    expect(events.map(({ type }) => type)).toContain('session.lost');
+    expect(events.at(-1)).toMatchObject({ state: 'error', replaceProcess: true, error: expect.stringContaining('could not continue its session') });
+    await backend.dispose();
+});
+
+test('a stop ends the turn at once while the ACP process starts for it', async () => {
+    let starting!: () => void;
+    const started = new Promise<void>((resolve) => (starting = resolve));
+    const { backend, events } = backendWith({ launch: { outputSchema: COUNT.outputSchema! }, onAgentStart: () => starting() });
+    await backend.start();
+    backend.sendTurn(PLAIN);
+    await started;
+    backend.interrupt();
+    expect(events.at(-1)).toMatchObject({ type: 'turn.done', promptId: 'p1', state: 'aborted', replaceProcess: true });
+    const told = events.length;
+    await backend.dispose();
+    expect(events).toHaveLength(told);
     expect(backend.running).toBe(false);
 });
 
