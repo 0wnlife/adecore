@@ -81,6 +81,7 @@ function chat(
         emit,
         persist: () => undefined,
         persistSoon: () => undefined,
+        limitResume: { allowed: () => true, now: () => 1000, owe: async () => undefined, lapse: async () => undefined, owed: () => false },
         provider: {
             ...provider,
             createBackend: (launch, host) => {
@@ -157,6 +158,51 @@ describe('what comes of a schema', () => {
             ['error', undefined],
             ['aborted', undefined],
             ['done', undefined]
+        ]);
+    });
+});
+
+describe('a limit that lifted', () => {
+    const LIMITED: BackendEvent = { type: 'turn.done', state: 'error', costUsd: 0, error: 'limit', limit: { kind: 'usage', resetsAt: 5000 } };
+
+    test('takes the turn up again in its schema', async () => {
+        const run = chat(codexProvider);
+        run.session.send('count', { outputSchema: COUNT });
+        await flush();
+        run.event(LIMITED);
+
+        expect(run.session.takeUpAfterLimit(run.turns()[0]!.id)).toBe('opened');
+        await flush();
+        run.done({ count: 3 });
+
+        expect(run.started[0]!.sent.map((input) => input.outputSchema)).toEqual([COUNT, COUNT]);
+        expect(run.turns().map((turn) => [turn.state, turn.structuredOutput])).toEqual([
+            ['error', undefined],
+            ['done', { state: 'valid', value: { count: 3 } }]
+        ]);
+    });
+
+    test('takes up a compaction without one, and the work before it still owes its answer', async () => {
+        const run = chat(codexProvider);
+        run.session.send('hand it out', { outputSchema: COUNT });
+        await flush();
+        run.done();
+        run.session.compact();
+        await flush();
+        run.event(LIMITED);
+
+        expect(run.session.takeUpAfterLimit(run.turns()[1]!.id)).toBe('opened');
+        await flush();
+        run.done();
+        run.session.wake({ text: 'the task is done', label: 'Task', taskIds: ['task-1'], work: 'continued' });
+        await flush();
+        run.done({ count: 4 });
+
+        expect(run.turns().map((turn) => [turn.outputSchema, turn.structuredOutput])).toEqual([
+            [COUNT, { state: 'missing' }],
+            [undefined, undefined],
+            [undefined, undefined],
+            [COUNT, { state: 'valid', value: { count: 4 } }]
         ]);
     });
 });
