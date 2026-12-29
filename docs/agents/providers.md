@@ -228,6 +228,25 @@ The model gets project tools: list, read, search, edit and write files under the
 
 `hostTools(launch, host)` returns `ApiHostTools` offered beside the project tools, such as those of your own MCP server, or `null`. Each `ApiToolDefinition` is a name, a description and a JSON schema. A call to one of them runs without an approval card in every mode, so check each call where you answer it, and return its outcome. No host tool may take the name of a project tool in `API_TOOLS` (`read_file`, `write_file`, `run_command` and the rest): the turn fails rather than let it skip that tool's approval. `close()` runs when the backend is disposed.
 
+An [`outputSchema`](/agents/chats#structured-output) goes along as `response_format` with `type: 'json_schema'` and `strict: true`. The models of such an API differ in whether they take one, so `createApiChatProvider` sets `structuredOutputByModel`: only a model with `structuredOutput: true` in your catalog is given a schema, and every other one is refused with `output-schema-unsupported` before a request goes out. `ProviderRegistry.list()` gives clients `structuredOutput: false` for each of those:
+
+```ts
+models.map((model) => ({
+    slug: model.id,
+    name: model.name,
+    profile: model.id,
+    tools: model.capabilities.tool_calling === true,
+    structuredOutput: model.capabilities.structured_output === true
+}));
+```
+
+Set it only where the API documents the `json_schema` format for that model, streamed and together with tools. JSON mode (`json_object`) is not enough, and the backend never falls back to it or to asking for JSON in the prompt.
+
+- The format goes with every request of the turn, tools included, since only the answer shows which round was the last. The message that asks for no tool is the answer. Text beside a tool call is not.
+- A strict API takes a smaller part of JSON Schema than [the host does](/agents/chats#structured-output), and the backend sends the schema as it is. OpenAI wants `"additionalProperties": false` on every object, every property in `required` and at most 10 levels, and refuses `allOf` and `not`. For an optional property, list it in `required` and let its type include `null`.
+- An API that turns the schema down with a 400 or 422 ends the turn with `output-schema-refused`, and `httpError` is not asked. The backend shows and logs nothing of the body, reads at most 64 KiB of it for at most 5 seconds, and looks at these fields only: a `code` of `invalid_json_schema`, a `param` that starts with `response_format`, and that name in the `loc` of a `detail` entry. Where none of them names a cause, a `message` or an `error` text with `response_format` or `json_schema` in it counts too. A `code` that is a number or only says that the request was wrong, such as `400`, `bad_request`, `invalid_request_error` or `unsupported_parameter`, names no cause; any other code counts as another cause. An API that says it another way, or inside the stream, ends the turn as any other failed request.
+- A model that declines (`refusal`) shows that as its reply, and the result is `missing`. An answer cut off by its length fails the turn.
+
 `nanoGptVendorOf(slug)` names who made a NanoGPT model, for a picker that groups by vendor: the publisher before the slash under one spelling, else the family the slug starts with, else `Other`.
 
 ## An MCP server on a CLI's command line
@@ -283,7 +302,7 @@ An answer to an optional question can come after the turn that asked has ended. 
 Not every model of a provider may take a schema, and not every agent says so before it runs:
 
 - `structuredOutput: false` on a model of the catalog refuses a schema on that model. A model without the field follows the provider's capability, and so does one the catalog does not know, since it may be newer.
-- `structuredOutputByModel: true` on the provider turns that around: only a model with `structuredOutput: true` is given a schema. Set it on a provider that offers models of many makers.
+- `structuredOutputByModel: true` on the provider turns that around: only a model with `structuredOutput: true` is given a schema, and `ProviderRegistry.list()` says `false` of the rest. Set it on a provider that offers models of many makers.
 - `structuredOutputKnown()` answers `false` for as long as the agent has not said whether it takes a schema with each turn. A message with a schema then starts the agent. The session looks at the capability again once `ChatBackend.start` resolved, and ends the turn without calling `sendTurn` when it is still absent. So set the capability before `start` resolves.
 
 A changed model, option or runtime mode applies when the next turn starts, as a new process would. With the optional `ChatBackend.reconfigure(change)`, a `BackendChange` of the selection and the mode, the session first asks the running process to take it. Resolve `true` once it took all of it, `false` for a new process. A change of account, working folder, folders or project configuration always starts a new one. The Claude backend changes the model, effort, fast mode and permission mode in place. It needs a new process for a context window that moves where the CLI compacts, and for full access in a process that was not started with it.
