@@ -24,7 +24,7 @@ interface AcpAccountProbe {
     // The ways to sign in the agent listed, which a signed-out agent tells too.
     onAuth?(methods: AcpAuthMethod[]): void;
     // Whether a prompt may carry a JSON Schema, and the agent's own way to take one, as in the spec of its backend.
-    onOutputSchemas?(takes: boolean): void;
+    onOutputSchemas?(takes: boolean, version: string | null): void;
     outputSchemas?: AcpOwnSchemas;
     // The slash commands the probe's session offered, when the agent listed them before the session closed.
     onCommands?(commands: string[]): void;
@@ -96,7 +96,7 @@ export async function askAcpAccount(probe: AcpAccountProbe): Promise<AccountRead
             });
 
             probe.onAuth?.(capabilities.auth);
-            probe.onOutputSchemas?.(schemaRoute(version, capabilities, probe.outputSchemas) !== null);
+            probe.onOutputSchemas?.(schemaRoute(version, capabilities, probe.outputSchemas) !== null, capabilities.version);
             let result: unknown;
 
             try {

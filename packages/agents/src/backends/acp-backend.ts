@@ -66,7 +66,7 @@ import type {
     TurnInput
 } from './backend.ts';
 import { attachmentNote } from './input.ts';
-import { JsonRpcError, JsonRpcTransport, resumeFailure, rpcErrorText, type JsonRpcFrame } from './json-rpc-transport.ts';
+import { INVALID_PARAMS, JsonRpcError, JsonRpcTransport, METHOD_NOT_FOUND, resumeFailure, rpcErrorText, type JsonRpcFrame } from './json-rpc-transport.ts';
 import { olderThan } from './version.ts';
 
 /* How the host names itself in `initialize`. */
@@ -151,8 +151,9 @@ export interface AcpAgentSpec {
     minVersion?: { version: string; updateHint: string };
     // The agent's own way to answer in a JSON Schema over version 1, for one that announces none in `initialize`.
     outputSchemas?: AcpOwnSchemas;
-    // Whether a prompt may carry a JSON Schema, each time a process of the agent answered `initialize`.
-    onOutputSchemas?(takes: boolean): void;
+    // Whether a prompt may carry a JSON Schema, each time a process of the agent answered `initialize`, with the version it
+    // named there; null where it named none.
+    onOutputSchemas?(takes: boolean, version: string | null): void;
 }
 
 function schemaRefused(events: BackendEvent[]): BackendEvent[] {
@@ -163,6 +164,30 @@ export interface AcpUsageReport extends AcpTurnUsage {
     sessionId: string;
     cwd: string;
     model: string;
+}
+
+/* Tells the host what the end of a prompt says it spent. A host that fails to keep it costs the record, never the end of the turn. */
+export function reportAcpUsage(
+    { name, onUsage }: Pick<AcpAgentSpec, 'name' | 'onUsage'>,
+    result: unknown,
+    turn: Pick<AcpUsageReport, 'sessionId' | 'cwd' | 'model'>
+): void {
+    const usage = onUsage === undefined ? null : promptUsageOf(result);
+
+    if (usage === null) {
+        return;
+    }
+
+    try {
+        onUsage?.({ ...usage, ...turn });
+    } catch (error) {
+        console.warn(`Could not keep the usage of a ${name} turn:`, errorText(error));
+    }
+}
+
+/* Whether the agent's own work in the background can be stopped one task at a time. */
+export function stopsTasks({ daemonFlag, cancelsIdle }: Pick<AcpAgentSpec, 'daemonFlag' | 'cancelsIdle'>): boolean {
+    return daemonFlag !== undefined && cancelsIdle === true;
 }
 
 // What `initialize` and a session request may take; a prompt and a login wait for as long as the agent runs.
@@ -197,9 +222,6 @@ const COMMANDS_WAIT_MS = 2_000;
 
 // How long an agent has to end its prompt after a person's Stop, before the backend ends its process.
 export const STOP_DEADLINE_MS = 15_000;
-
-// The JSON-RPC code of a request the agent has no method for.
-const METHOD_NOT_FOUND = -32601;
 
 // ACP's code for something the agent does not have, which it answers for a session it no longer knows.
 const RESOURCE_NOT_FOUND = -32002;
@@ -384,7 +406,7 @@ class AcpBackend implements ChatBackend {
             this.steerTurn = (input) => this.steerPrompt(input);
         }
 
-        if (spec.daemonFlag !== undefined && spec.cancelsIdle === true) {
+        if (stopsTasks(spec)) {
             this.stopTask = (taskId) => this.stopDaemon(taskId);
         }
     }
@@ -489,7 +511,7 @@ class AcpBackend implements ChatBackend {
 
         this.capabilities = capabilities;
         this.schemas = schemaRoute(spoken, capabilities, this.spec.outputSchemas);
-        this.spec.onOutputSchemas?.(this.schemas !== null);
+        this.spec.onOutputSchemas?.(this.schemas !== null, capabilities.version);
         this.spec.onAuth?.(capabilities.auth);
         this.mcpServers = this.reachableMcpServers(capabilities);
         this.nameMcpTools(this.protocol);
@@ -1441,7 +1463,7 @@ class AcpBackend implements ChatBackend {
             const question = this.protocol.question(id, this.sessionId, frame.params);
 
             if (question === null) {
-                transport.respondError(id, -32602, 'Not a question of this session');
+                transport.respondError(id, INVALID_PARAMS, 'Not a question of this session');
 
                 return;
             }
@@ -1452,7 +1474,7 @@ class AcpBackend implements ChatBackend {
         }
 
         if (frame.method !== 'session/request_permission') {
-            transport.respondError(id, -32601, `${nameOf(this.client)} does not handle ${String(frame.method)}`);
+            transport.respondError(id, METHOD_NOT_FOUND, `${nameOf(this.client)} does not handle ${String(frame.method)}`);
 
             return;
         }
@@ -1472,7 +1494,7 @@ class AcpBackend implements ChatBackend {
             this.subagents.permission(id, params, servers) ?? this.protocol.permission(id, this.sessionId, params, servers);
 
         if (permission === null) {
-            transport.respondError(id, -32602, 'Not a permission request of this session');
+            transport.respondError(id, INVALID_PARAMS, 'Not a permission request of this session');
 
             return;
         }
@@ -1889,19 +1911,9 @@ class AcpBackend implements ChatBackend {
         this.emit({ type: 'exit', exitCode, ...(stderr === null ? {} : { stderr }), ...(signal === null ? {} : { signal }) });
     }
 
-    /* A canceled turn still spent what it reports. A host that fails to keep it costs the record, never the end of the turn. */
+    /* A canceled turn still spent what it reports. */
     private report(result: unknown): void {
-        const usage = this.spec.onUsage === undefined ? null : promptUsageOf(result);
-
-        if (usage === null) {
-            return;
-        }
-
-        try {
-            this.spec.onUsage?.({ ...usage, sessionId: this.sessionId, cwd: this.launch.cwd, model: this.model ?? this.selection.model });
-        } catch (error) {
-            console.warn(`Could not keep the usage of a ${this.spec.name} turn:`, errorText(error));
-        }
+        reportAcpUsage(this.spec, result, { sessionId: this.sessionId, cwd: this.launch.cwd, model: this.model ?? this.selection.model });
     }
 
     private emitAll(events: BackendEvent[]): void {
