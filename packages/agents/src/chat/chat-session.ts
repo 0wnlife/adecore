@@ -38,6 +38,7 @@ import { systemClock, type Clock } from '../clock.ts';
 import { errorText } from '../error-text.ts';
 import { readOutputSchema, structuredOutputOf } from '../output-schema.ts';
 import { runsClaudeCode, type ChatProvider } from '../providers/provider.ts';
+import { outputSchemaSupport } from '../providers/schema-support.ts';
 import { readableAssistantText } from '../readable-text.ts';
 import { cleanTitle } from '../title-file.ts';
 import { outputTail } from './background-output.ts';
@@ -926,22 +927,25 @@ export class ChatSession {
         return read.schema;
     }
 
-    /*
-     * Why this provider on this model takes no schema; null when it does. What an agent has yet to say of itself counts as
-     * a yes until `started`, when it had its chance.
-     */
+    /* Why this provider on this model takes no schema; null when it does, or has yet to say. */
     private schemaRefusal(model: string, started: boolean): ChatError | null {
         const { provider } = this.options;
-        const unsure = !started && provider.structuredOutputKnown?.() === false;
-        const answers = provider.catalog.answersInSchema(model);
+        const support = outputSchemaSupport(provider, model, started);
 
-        if (answers === false || (answers === undefined && provider.structuredOutputByModel === true && !unsure)) {
-            return new ChatError('output-schema-unsupported', `${provider.catalog.nameOf(model)} cannot answer in a JSON Schema`);
+        if (support === 'supported' || support === 'unknown') {
+            return null;
         }
 
-        return provider.capabilities.structuredOutput === undefined && !unsure
-            ? new ChatError('output-schema-unsupported', `${provider.name} cannot answer in a JSON Schema`)
-            : null;
+        const name = support === 'unsupported-model' ? provider.catalog.nameOf(model) : provider.name;
+
+        return new ChatError('output-schema-unsupported', `${name} cannot answer in a JSON Schema`);
+    }
+
+    /* The turn in flight; undefined between turns. */
+    private get openedTurn(): ChatTurnItem | undefined {
+        const turn = this.info.activeTurnId === null ? undefined : this.thread.get(this.info.activeTurnId);
+
+        return turn?.kind === 'turn' ? turn : undefined;
     }
 
     /*
@@ -950,9 +954,7 @@ export class ChatSession {
      * `started`, both the model it was launched on and the one picked since have to take it.
      */
     private openTurnRefusal(started: boolean): ChatError | null {
-        const turn = this.info.activeTurnId === null ? undefined : this.thread.get(this.info.activeTurnId);
-
-        if (turn?.kind !== 'turn' || turn.outputSchema === undefined) {
+        if (this.openedTurn?.outputSchema === undefined) {
             return null;
         }
 
@@ -1135,6 +1137,8 @@ export class ChatSession {
         }
 
         const extras = this.vetted(sent);
+        // Only the text is new to a host that names no schema, so the message still owes the answer it was sent for.
+        const outputSchema = extras.outputSchema ?? old.outputSchema;
 
         const message: ChatQueuedMessage = {
             id: old.id,
@@ -1143,7 +1147,7 @@ export class ChatSession {
             createdAt: old.createdAt,
             ...(old.requestId === undefined ? {} : { requestId: old.requestId }),
             ...(old.uiChoice ? { uiChoice: old.uiChoice } : {}),
-            ...(old.outputSchema === undefined ? {} : { outputSchema: old.outputSchema }),
+            ...(outputSchema === undefined ? {} : { outputSchema }),
             ...queuedPicks(extras)
         };
 
@@ -1558,6 +1562,7 @@ export class ChatSession {
                 agentSessionId: null,
                 limit: undefined,
                 failure: undefined,
+                schemaTurnId: undefined,
                 running: false,
                 status: 'idle',
                 activeTurnId: null,
@@ -1797,7 +1802,18 @@ export class ChatSession {
             return;
         }
 
-        backend.sendTurn(input);
+        try {
+            backend.sendTurn(input);
+        } catch (error) {
+            // A backend can find out only here that it cannot ask for the schema; left alone, the turn would stay open.
+            if (error instanceof ChatError && error.code === 'output-schema-unsupported') {
+                this.refuseTurn(turnId, error);
+
+                return;
+            }
+
+            throw error;
+        }
 
         if (!backend.acknowledgesTurns) {
             this.acceptPrompt(input.promptId!);
@@ -1853,6 +1869,13 @@ export class ChatSession {
         label: string;
         note?: string;
         taskIds: string[];
+        /*
+         * What the turn is to the work of the chat, which decides whether it answers in a schema. `continued` goes on with
+         * the last message or task (what it handed out is done, a message about it came), so it owes the same answer.
+         * `new` is an assignment of its own, which drops that schema as the next message does. `aside` is neither, such as a
+         * summary for a fork: it answers in text, and the work it came between still owes its answer.
+         */
+        work: 'continued' | 'new' | 'aside';
         summaryFor?: string;
         messageFrom?: string[];
         mentions?: string[];
@@ -1860,7 +1883,7 @@ export class ChatSession {
         /* The host's instruction for this turn alone; a refused wake drops it, and a slash command carries it after the command. */
         brief?: string;
     }): string | null {
-        const outputSchema = wake.summaryFor === undefined ? this.lastTurnSchema() : undefined;
+        const outputSchema = wake.work === 'continued' ? this.owedSchema() : undefined;
 
         if (this.frozen || this.relocating || this.thread.info.activeTurnId !== null || this.holdsMessages({ outputSchema })) {
             return null;
@@ -1894,7 +1917,11 @@ export class ChatSession {
                 ? []
                 : [this.thread.upsert({ id: newId('note'), kind: 'note', createdAt: now, turnId, level: 'info', text: wake.note })]),
             ...(note === null ? [] : [this.thread.upsert(saidNote(turnId, now, note))]),
-            this.thread.patchInfo({ status: this.thread.statusFor(turnId), activeTurnId: turnId })
+            this.thread.patchInfo({
+                status: this.thread.statusFor(turnId),
+                activeTurnId: turnId,
+                ...(wake.work === 'new' ? { schemaTurnId: undefined } : {})
+            })
         ]);
 
         this.options.persist();
@@ -1911,9 +1938,10 @@ export class ChatSession {
         return turnId;
     }
 
-    /* A wake goes on with the work of the turn before it (a task it gave, a limit it hit), so it owes the same answer. */
-    private lastTurnSchema(): ChatOutputSchema | undefined {
-        const turn = this.thread.list().findLast((item) => item.kind === 'turn');
+    /* The schema the work of the chat still answers in, whatever turns came after the one that was asked for it. */
+    private owedSchema(): ChatOutputSchema | undefined {
+        const { schemaTurnId } = this.info;
+        const turn = schemaTurnId === undefined ? undefined : this.thread.get(schemaTurnId);
 
         return turn?.kind === 'turn' ? turn.outputSchema : undefined;
     }
@@ -1947,6 +1975,8 @@ export class ChatSession {
         const opened = this.wake({
             ...wake,
             taskIds: turn.taskIds ?? [],
+            // A summary or a compaction can hit a limit as well, and owes no answer when it is taken up.
+            work: turn.outputSchema === undefined ? 'aside' : 'continued',
             ...(turn.messageFrom === undefined ? {} : { messageFrom: turn.messageFrom })
         });
 
@@ -2818,7 +2848,14 @@ export class ChatSession {
             );
         }
 
-        events.push(this.thread.patchInfo({ status: this.thread.statusFor(turnId), activeTurnId: turnId }));
+        events.push(
+            this.thread.patchInfo({
+                status: this.thread.statusFor(turnId),
+                activeTurnId: turnId,
+                // A turn without a text is no message (a compaction), so what was owed before it still is.
+                ...(text === null ? {} : { schemaTurnId: extras.outputSchema === undefined ? undefined : turnId })
+            })
+        );
         this.emit(events);
 
         if (extras.uiChoice) {
@@ -3255,10 +3292,9 @@ export class ChatSession {
             return false;
         }
 
-        const turn = this.info.activeTurnId === null ? undefined : this.thread.get(this.info.activeTurnId);
-        const asked = message ?? (turn?.kind === 'turn' ? turn : null);
+        const asked = message ?? this.openedTurn;
 
-        return asked !== null && schemaKey(asked.outputSchema) !== this.launchedSchema;
+        return asked !== undefined && schemaKey(asked.outputSchema) !== this.launchedSchema;
     }
 
     /* A change in what the host hands the process, which nobody picked and the next answer can do without. */
@@ -3282,9 +3318,7 @@ export class ChatSession {
 
     /* The schema of the open turn, for a CLI that takes one at its start. */
     private sessionSchema(): ChatOutputSchema | undefined {
-        const turn = this.info.activeTurnId === null ? undefined : this.thread.get(this.info.activeTurnId);
-
-        return this.options.provider.capabilities.structuredOutput === 'session' && turn?.kind === 'turn' ? turn.outputSchema : undefined;
+        return this.options.provider.capabilities.structuredOutput === 'session' ? this.openedTurn?.outputSchema : undefined;
     }
 
     private loadsProjectConfig(): boolean {

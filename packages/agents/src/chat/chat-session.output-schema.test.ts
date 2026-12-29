@@ -1,9 +1,13 @@
 import { describe, expect, test } from 'bun:test';
-import type { ChatEvent, ChatInfo, ChatItem, ChatOutputSchema, ChatTurnItem } from '@adecore/agent-contracts';
+import type { ChatEvent, ChatInfo, ChatItem, ChatOutputSchema, ChatTurnItem, Task } from '@adecore/agent-contracts';
 import type { BackendEvent, BackendHost, BackendLaunch, TurnInput } from '../backends/backend.ts';
+import { ChatError } from '../chat-error.ts';
 import { createGrokProvider } from '../providers/acp-vendors.ts';
 import { ModelCatalog } from '../providers/catalog.ts';
 import type { ChatProvider } from '../providers/provider.ts';
+import { outputSchemaSupport } from '../providers/schema-support.ts';
+import { giveTaskHandler } from '../tasks/give-task.ts';
+import type { GiveTaskEntry } from '../tasks/task-work.ts';
 import * as providers from '../testing/providers.ts';
 import { flush, info } from './chat-session.fixture.test.ts';
 import { ChatSession } from './chat-session.ts';
@@ -65,7 +69,8 @@ function chat(
     patch: Partial<ChatInfo> = {},
     items: ChatItem[] = [],
     emit: (event: ChatEvent) => void = () => undefined,
-    start: () => Promise<void> | void = () => undefined
+    start: () => Promise<void> | void = () => undefined,
+    beforeSend: () => void = () => undefined
 ) {
     const started: Started[] = [];
 
@@ -89,6 +94,7 @@ function chat(
                     pid: null,
                     start: async () => start(),
                     sendTurn: (input) => {
+                        beforeSend();
                         process.sent.push(input);
                     },
                     steerTurn: async () => true,
@@ -170,7 +176,7 @@ describe('a turn the agent opened, which the next message closes', () => {
             run.session.send('count', { outputSchema: COUNT });
             await flush();
             run.done({ count: 1 });
-            const woken = run.session.wake({ text: 'the task is done', label: 'Task', taskIds: ['task-1'] })!;
+            const woken = run.session.wake({ text: 'the task is done', label: 'Task', taskIds: ['task-1'], work: 'continued' })!;
             await flush();
             run.session.send('and now?', { outputSchema: next });
             await flush();
@@ -278,7 +284,7 @@ describe('a schema on a model that takes none', () => {
         await flush();
         run.done();
         run.session.configure({ selection: { model: 'no', options: {} } });
-        const woken = run.session.wake({ text: 'the task is done', label: 'Task', taskIds: ['task-1'] })!;
+        const woken = run.session.wake({ text: 'the task is done', label: 'Task', taskIds: ['task-1'], work: 'continued' })!;
         await flush();
 
         expect(run.turns().find((turn) => turn.id === woken)).toMatchObject({ state: 'error', errorCode: 'output-schema-unsupported' });
@@ -305,6 +311,21 @@ describe('a schema on a model that takes none', () => {
         expect(run.started).toHaveLength(0);
         expect(run.session.info.activeTurnId).toBeNull();
     });
+});
+
+test('a host can ask beforehand whether a model takes a schema', () => {
+    const catalog = modelCatalog();
+    const { provider: late, announce } = lateProvider('turn');
+    const ask = (provider: ChatProvider, started = false) =>
+        ['yes', 'unsaid', 'no'].map((model) => outputSchemaSupport({ ...provider, catalog }, model, started));
+
+    expect(ask(codexProvider)).toEqual(['supported', 'supported', 'unsupported-model']);
+    expect(ask({ ...codexProvider, structuredOutputByModel: true })).toEqual(['supported', 'unsupported-model', 'unsupported-model']);
+    expect(ask(createGrokProvider({}))).toEqual(['unsupported-provider', 'unsupported-provider', 'unsupported-model']);
+    expect(ask(late)).toEqual(['unknown', 'unknown', 'unsupported-model']);
+    expect(ask(late, true)).toEqual(['unsupported-provider', 'unsupported-provider', 'unsupported-model']);
+    announce();
+    expect(ask(late)).toEqual(['supported', 'supported', 'unsupported-model']);
 });
 
 describe('an agent that says only at its start whether it takes a schema', () => {
@@ -344,6 +365,33 @@ describe('an agent that says only at its start whether it takes a schema', () =>
         await flush();
         expect(run.started[0]!.sent.map((input) => input.outputSchema)).toEqual([COUNT]);
     });
+});
+
+test('a backend that finds out only at the send that it cannot ask for a schema ends the turn, a resumed one too', async () => {
+    const turn: ChatTurnItem = {
+        id: 'turn-1',
+        kind: 'turn',
+        createdAt: 1,
+        turnId: 'turn-1',
+        state: 'running',
+        outputSchema: COUNT,
+        endedAt: null,
+        costUsd: 0
+    };
+    const refuse = (): void => {
+        throw new ChatError('output-schema-unsupported', 'It cannot answer in a JSON Schema');
+    };
+    const sent = chat(codexProvider, {}, [], undefined, undefined, refuse);
+    sent.session.send('count', { outputSchema: COUNT });
+    await flush();
+    const resumed = chat(codexProvider, { activeTurnId: 'turn-1', agentSessionId: 'conversation' }, [turn], undefined, undefined, refuse);
+    await resumed.session.resume('turn-1', 2, { prompt: 'go on', note: 'restarted', preamble: null });
+
+    for (const run of [sent, resumed]) {
+        expect(run.turns()).toMatchObject([{ state: 'error', errorCode: 'output-schema-unsupported' }]);
+        expect(run.turns()[0]!.resumePending).toBeUndefined();
+        expect(run.session.info.activeTurnId).toBeNull();
+    }
 });
 
 test('a schema the agent or its API turned down has a code of its own, which a turn without a schema never gets', async () => {
@@ -448,6 +496,19 @@ describe('a message with a schema', () => {
         expect(run.started[0]!.sent[1]).toMatchObject({ text: 'count again', outputSchema: COUNT });
     });
 
+    test('takes the schema a queued message is edited with, in place of the one it had or of none', async () => {
+        const run = chat(codexProvider);
+        run.session.send('work');
+        await flush();
+        run.session.send('plain');
+        run.session.send('count', { outputSchema: COUNT });
+        const [plain, count] = run.session.info.queue!;
+        run.session.editQueued(plain!.id, 'a word', { outputSchema: WORD });
+        run.session.editQueued(count!.id, 'a word too', { outputSchema: WORD });
+
+        expect(run.session.info.queue!.map((message) => message.outputSchema)).toEqual([WORD, WORD]);
+    });
+
     test('lets a plain message steer into its turn', async () => {
         const run = chat();
         run.session.send('count', { outputSchema: COUNT });
@@ -463,15 +524,61 @@ describe('a message with a schema', () => {
             run.session.send('count', { outputSchema: COUNT });
             await flush();
             run.done();
-            run.session.wake({ text: 'the task is done', label: 'Task', taskIds: ['task-1'] });
+            run.session.wake({ text: 'the task is done', label: 'Task', taskIds: ['task-1'], work: 'continued' });
             await flush();
             run.done({ count: 5 });
-            run.session.wake({ text: 'summarize', label: 'Summary', taskIds: [], summaryFor: 'fork' });
+            run.session.wake({ text: 'summarize', label: 'Summary', taskIds: [], work: 'aside', summaryFor: 'fork' });
             await flush();
             run.done();
 
             expect(run.turns().map((turn) => turn.structuredOutput?.state)).toEqual(['missing', 'valid', undefined]);
             expect(run.started.flatMap(({ sent }) => sent.map((input) => input.outputSchema))).toEqual([COUNT, COUNT, undefined]);
+        });
+
+        test(`still owes it after a summary and a compaction on ${provider.name}`, async () => {
+            const run = chat(provider);
+            run.session.send('count', { outputSchema: COUNT });
+            await flush();
+            run.done();
+            run.session.wake({ text: 'summarize', label: 'Summary', taskIds: [], summaryFor: 'fork', work: 'aside' });
+            await flush();
+            run.done();
+            run.session.compact();
+            await flush();
+            run.done();
+            // The host restarted in between, so what is owed comes from what the chat was stored with.
+            const later = chat(provider, run.session.info, run.session.thread.list());
+            later.session.wake({ text: 'the task is done', label: 'Task', taskIds: ['task-1'], work: 'continued' });
+            await flush();
+            later.done({ count: 5 });
+
+            expect(later.turns().map((turn) => turn.structuredOutput?.state)).toEqual(['missing', undefined, undefined, 'valid']);
+        });
+
+        test(`gives none to a task from another agent on ${provider.name}, nor to what that task hands out`, async () => {
+            const run = chat(provider);
+            run.session.send('count', { outputSchema: COUNT });
+            await flush();
+            run.done({ count: 5 });
+            const task = { id: 'task-1', childId: 'chat', parentId: 'parent', title: 'Review', prompt: 'review it', status: 'open' } as Task;
+            const give = giveTaskHandler({
+                tasks: { get: () => task },
+                chat: async () => ({ items: () => run.session.thread.list(), wake: (wake) => run.session.wake(wake) !== null }),
+                titleFor: () => 'Lead',
+                placed: () => true
+            });
+            await give({ payload: { taskId: task.id } } as GiveTaskEntry);
+            await flush();
+            run.done();
+            run.session.wake({ text: 'its own task is done', label: 'Task', taskIds: ['task-2'], work: 'continued' });
+            await flush();
+            run.done();
+
+            expect(run.turns().map((turn) => [turn.outputSchema, turn.structuredOutput?.state])).toEqual([
+                [COUNT, 'valid'],
+                [undefined, undefined],
+                [undefined, undefined]
+            ]);
         });
 
         test(`keeps it when the host restarts in the middle of its turn on ${provider.name}`, async () => {

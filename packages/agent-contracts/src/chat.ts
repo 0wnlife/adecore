@@ -427,6 +427,8 @@ export const ChatInfoSchema = z.object({
     limit: ChatTurnLimitSchema.optional(),
     // Set while the last turn is one that ended on an error, until the next turn opens; absent after a turn a person stopped.
     failure: ChatFailureSchema.optional(),
+    // The turn of the last message or task, while it has an `outputSchema`: a turn that goes on with its work answers in it too.
+    schemaTurnId: z.string().min(1).optional(),
     // When the daemon takes the chat up again on its own, after the limit its last turn stopped on; absent while nothing is owed.
     resumeAt: z.number().optional(),
     // What the chat waits on a person for, oldest first and at most `CHAT_REQUEST_LIMITS.perChat`; absent while nothing waits.
