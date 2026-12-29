@@ -34,6 +34,15 @@ describe('refusesSchema', () => {
         expect(await refused({ error: { message: 'Bad schema', param: 'text.format.schema', code: 'invalid_json_schema' } })).toBe(true);
     });
 
+    test('reads the message where the code only says that the request was wrong', async () => {
+        const codes = [400, '400', '', null, 'bad_request', 'BadRequest', 'BAD_REQUEST', 'invalid_request', 'invalid_request_error', 'invalid_value'];
+
+        for (const code of codes) {
+            expect([code, await refused({ error: { message: 'response_format json_schema is not supported', param: null, code } })]).toEqual([code, true]);
+            expect([code, await refused({ error: { message: 'Too many tokens', param: null, code } })]).toEqual([code, false]);
+        }
+    });
+
     test('reads an error that is a text, beside a message or not, and the place a validation error names', async () => {
         expect(await refused({ error: 'json_schema is not supported' })).toBe(true);
         expect(await refused({ error: 'Bad Request', message: 'response_format is not supported', code: 400 })).toBe(true);

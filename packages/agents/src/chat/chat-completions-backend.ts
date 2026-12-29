@@ -381,7 +381,7 @@ export class ChatCompletionsBackend implements ChatBackend {
         });
 
         if (!response.ok) {
-            // The status came, so from here only a stop may keep it from the person.
+            // The status came, so what is read or asked about it gets a full wait of its own.
             idle.restart();
 
             if (outputSchema !== undefined && (await refusesSchema(response, signal))) {
