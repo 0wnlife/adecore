@@ -11,6 +11,7 @@ import type {
     ChatItem,
     ChatNoteItem,
     ChatNoteMessage,
+    ChatOutputSchema,
     ChatQueuedMessage,
     ChatQuoteSource,
     ChatSecretItem,
@@ -35,6 +36,7 @@ import { ChatError } from '../chat-error.ts';
 import type { SpawnChatProcess } from '../chat-process.ts';
 import { systemClock, type Clock } from '../clock.ts';
 import { errorText } from '../error-text.ts';
+import { readOutputSchema, structuredOutputOf } from '../output-schema.ts';
 import { runsClaudeCode, type ChatProvider } from '../providers/provider.ts';
 import { readableAssistantText } from '../readable-text.ts';
 import { cleanTitle } from '../title-file.ts';
@@ -217,6 +219,11 @@ export interface ChatSendExtras {
      * `PromptNotes.next`, and a slash command carries it after the command (`foldedBrief`).
      */
     brief?: string;
+    /*
+     * The JSON Schema the turn of this message answers in; `structuredOutput` on the turn is what came of it. Set by the
+     * host, never on the wire. A message with one gets a turn of its own, also when it was sent as a steer.
+     */
+    outputSchema?: ChatOutputSchema;
     /* The client's id for this send, kept with the message so a repeat after a restart finds it. */
     requestId?: string;
 }
@@ -279,6 +286,11 @@ function queuedPicks(extras: ChatSendExtras): Pick<ChatQueuedMessage, 'mentions'
         ...(extras.attachments?.length ? { attachments: extras.attachments } : {}),
         ...(extras.references?.length ? { references: extras.references } : {})
     };
+}
+
+/* A schema as one text to compare; null for none. */
+function schemaKey(schema: ChatOutputSchema | undefined): string | null {
+    return schema === undefined ? null : JSON.stringify(schema);
 }
 
 function quotedAgent(row: ChatSubagentItem): string {
@@ -366,6 +378,8 @@ export class ChatSession {
     private launchedFolders: readonly string[] = [];
     private launchedProjectConfig = true;
     private launchedMemoryFolder: string | undefined;
+    // The schema the process answers in, as text to compare; null without one, and for a CLI that takes one per turn.
+    private launchedSchema: string | null = null;
     // The session the running CLI was told to resume; null once it started fresh or that session was found gone.
     private launchedResume: string | null = null;
     // The last session a CLI did not take up, and the turn it was for; the next message that meets the same goes on in a new session.
@@ -721,7 +735,7 @@ export class ChatSession {
         const turnId = newId('turn');
 
         // Behind whatever still waits (a CLI that crashed leaves its queue), so everything goes out in the order it was sent.
-        if (this.busy || this.queue.length > 0 || this.holdsMessages() || this.relocating) {
+        if (this.busy || this.queue.length > 0 || this.holdsMessages(extras) || this.relocating) {
             if (this.busy && this.info.queuePaused) {
                 this.sendAfterStop = true;
             }
@@ -733,6 +747,7 @@ export class ChatSession {
                 createdAt: Date.now(),
                 ...(extras.uiChoice ? { uiChoice: extras.uiChoice } : {}),
                 ...queuedPicks(extras),
+                ...(extras.outputSchema === undefined ? {} : { outputSchema: extras.outputSchema }),
                 ...(extras.requestId === undefined ? {} : { requestId: extras.requestId })
             };
 
@@ -881,7 +896,9 @@ export class ChatSession {
     }
 
     /* A quote whose source is no reply of this thread is sent as the plain text it is; the message itself is never refused for it. */
-    private vetted(extras: ChatSendExtras): ChatSendExtras {
+    private vetted(sent: ChatSendExtras): ChatSendExtras {
+        const extras = sent.outputSchema === undefined ? sent : { ...sent, outputSchema: this.vettedSchema(sent.outputSchema) };
+
         if (extras.quoteSource === undefined || this.thread.get(extras.quoteSource.itemId)?.kind === 'assistant') {
             return extras;
         }
@@ -890,6 +907,21 @@ export class ChatSession {
         delete plain.quoteSource;
 
         return plain;
+    }
+
+    /* A copy of the schema a turn can be held to; refused here, before anything is queued or started for it. */
+    private vettedSchema(outputSchema: ChatOutputSchema): ChatOutputSchema {
+        if (this.options.provider.capabilities.structuredOutput === undefined) {
+            throw new ChatError('chat-unsupported', `${this.options.provider.name} cannot answer in a JSON Schema`);
+        }
+
+        const read = readOutputSchema(outputSchema);
+
+        if ('problem' in read) {
+            throw new ChatError('output-schema-invalid', `This JSON Schema cannot be used for an answer: ${read.problem}`);
+        }
+
+        return read.schema;
     }
 
     /* The chats and views a message pointed at as the host names them; without a host's `references` they are dropped. */
@@ -909,6 +941,8 @@ export class ChatSession {
 
         if (
             extras.delivery !== 'steer' ||
+            // The running turn answers in what it was started with.
+            extras.outputSchema !== undefined ||
             this.info.queuePaused ||
             isSlashCommand(text, this.info.slashCommands) ||
             // A goal runs as turns of its own; a message waits for the one running instead of joining it.
@@ -1051,6 +1085,7 @@ export class ChatSession {
             createdAt: old.createdAt,
             ...(old.requestId === undefined ? {} : { requestId: old.requestId }),
             ...(old.uiChoice ? { uiChoice: old.uiChoice } : {}),
+            ...(old.outputSchema === undefined ? {} : { outputSchema: old.outputSchema }),
             ...queuedPicks(extras)
         };
 
@@ -1112,12 +1147,12 @@ export class ChatSession {
             return;
         }
 
-        if (this.holdsMessages()) {
+        if (this.holdsMessages(next)) {
             this.sendAfterReplacement = explicit;
             const id = `settings-wait-${this.generation}`;
             const known = this.thread.get(id);
             const work = this.heldBy();
-            const text = this.conversationLost ? LOST_CONVERSATION_WAIT : messageWaitNote(work.until, this.pickedChanges());
+            const text = this.conversationLost ? LOST_CONVERSATION_WAIT : messageWaitNote(work.until, this.pickedChanges(next));
 
             // Written again when other work or another change holds the message, so the note names what it waits for now.
             if (known?.kind !== 'note' || known.text !== text || known.stops !== work.task) {
@@ -1156,6 +1191,7 @@ export class ChatSession {
                 uiChoice: next.uiChoice,
                 quoteSource: next.quoteSource,
                 references: next.references,
+                outputSchema: next.outputSchema,
                 requestId: next.requestId,
                 brief
             },
@@ -1191,7 +1227,8 @@ export class ChatSession {
             preamble: joinedParts([preamble, attached.note, choiceNote]),
             attachments: extras.attachments ?? [],
             mentions: extras.mentions ?? [],
-            skills: this.cliSkills(extras.skills)
+            skills: this.cliSkills(extras.skills),
+            ...(extras.outputSchema === undefined ? {} : { outputSchema: extras.outputSchema })
         };
 
         // The prompt waits for the checkpoint, so the tree is the folder as it was before the agent edited it.
@@ -1208,7 +1245,7 @@ export class ChatSession {
             throw new ChatError('chat-unsupported', `${this.options.provider.name} cannot compact its context`);
         }
 
-        if (this.holdsMessages()) {
+        if (this.holdsMessages({})) {
             throw new ChatError('chat-busy', 'The current work and open requests must finish before the changes to this chat can apply');
         }
 
@@ -1674,7 +1711,8 @@ export class ChatSession {
             preamble,
             attachments: unheard?.attachments ?? [],
             mentions: unheard?.mentions ?? [],
-            skills: this.cliSkills(unheard?.skills)
+            skills: this.cliSkills(unheard?.skills),
+            ...(turn.outputSchema === undefined ? {} : { outputSchema: turn.outputSchema })
         };
         this.submission = { turnId, input, carriesHistory: this.pendingHistory && context.preamble !== null };
         this.options.persist();
@@ -1747,7 +1785,9 @@ export class ChatSession {
         /* The host's instruction for this turn alone; a refused wake drops it, and a slash command carries it after the command. */
         brief?: string;
     }): string | null {
-        if (this.frozen || this.relocating || this.thread.info.activeTurnId !== null || this.holdsMessages()) {
+        const outputSchema = wake.summaryFor === undefined ? this.lastTurnSchema() : undefined;
+
+        if (this.frozen || this.relocating || this.thread.info.activeTurnId !== null || this.holdsMessages({ outputSchema })) {
             return null;
         }
 
@@ -1771,6 +1811,7 @@ export class ChatSession {
                 ...(wake.taskIds.length === 0 ? {} : { taskIds: wake.taskIds }),
                 ...(wake.messageFrom === undefined || wake.messageFrom.length === 0 ? {} : { messageFrom: wake.messageFrom }),
                 ...(wake.summaryFor === undefined ? {} : { summaryFor: wake.summaryFor }),
+                ...(outputSchema === undefined ? {} : { outputSchema }),
                 endedAt: null,
                 costUsd: 0
             }),
@@ -1783,9 +1824,23 @@ export class ChatSession {
 
         this.options.persist();
         this.turnReady = this.checkpoint(turnId);
-        this.submit(turnId, { text, preamble, attachments: [], mentions: wake.mentions ?? [], skills: this.cliSkills(wake.skills) });
+        this.submit(turnId, {
+            text,
+            preamble,
+            attachments: [],
+            mentions: wake.mentions ?? [],
+            skills: this.cliSkills(wake.skills),
+            ...(outputSchema === undefined ? {} : { outputSchema })
+        });
 
         return turnId;
+    }
+
+    /* A wake goes on with the work of the turn before it (a task it gave, a limit it hit), so it owes the same answer. */
+    private lastTurnSchema(): ChatOutputSchema | undefined {
+        const turn = this.thread.list().findLast((item) => item.kind === 'turn');
+
+        return turn?.kind === 'turn' ? turn.outputSchema : undefined;
     }
 
     /* The host's switch or this chat's own changed: a limit still ahead is owed a resume now, or what was owed lapses. */
@@ -2652,6 +2707,7 @@ export class ChatSession {
                 origin: 'user',
                 selection: this.thread.info.selection,
                 ...(text === null ? {} : { deliveryPending: true }),
+                ...(extras.outputSchema === undefined ? {} : { outputSchema: extras.outputSchema }),
                 endedAt: null,
                 costUsd: 0
             })
@@ -2716,7 +2772,16 @@ export class ChatSession {
             this.staleResults += 1;
         }
 
-        this.emit([this.thread.upsert({ ...turn, state: 'done', endedAt: Date.now() }), this.thread.patchInfo({ status: 'idle', activeTurnId: null })]);
+        this.emit([
+            this.thread.upsert({
+                ...turn,
+                state: 'done',
+                endedAt: Date.now(),
+                // Its own `result` is dropped, and an answer in it as well.
+                ...(turn.outputSchema === undefined ? {} : { structuredOutput: structuredOutputOf(turn.outputSchema, undefined) })
+            }),
+            this.thread.patchInfo({ status: 'idle', activeTurnId: null })
+        ]);
         this.settleCheckpoint(turn.id);
     }
 
@@ -3071,7 +3136,7 @@ export class ChatSession {
     }
 
     /* What a person picked since the launch, in the words a note names it by. */
-    private pickedChanges(): string[] {
+    private pickedChanges(message?: { outputSchema?: ChatOutputSchema }): string[] {
         const { selection, runtimeMode, account, cwd } = this.info;
         const changes: string[] = [];
 
@@ -3091,7 +3156,26 @@ export class ChatSession {
             changes.push('the working folder');
         }
 
+        if (this.movesSchema(message)) {
+            changes.push('the answer format');
+        }
+
         return changes;
+    }
+
+    /*
+     * Whether a message, or without one the open turn, answers in another schema than the process does, for a CLI that
+     * takes one only at its start.
+     */
+    private movesSchema(message?: { outputSchema?: ChatOutputSchema }): boolean {
+        if (this.backend === null || this.options.provider.capabilities.structuredOutput !== 'session') {
+            return false;
+        }
+
+        const turn = this.info.activeTurnId === null ? undefined : this.thread.get(this.info.activeTurnId);
+        const asked = message ?? (turn?.kind === 'turn' ? turn : null);
+
+        return asked !== null && schemaKey(asked.outputSchema) !== this.launchedSchema;
     }
 
     /* A change in what the host hands the process, which nobody picked and the next answer can do without. */
@@ -3111,6 +3195,13 @@ export class ChatSession {
     /* Undefined for every other CLI, so a folder it cannot take never costs it a new process. */
     private memoryFolder(): string | undefined {
         return this.options.provider.claudeCode === undefined ? undefined : this.options.memoryFolder?.();
+    }
+
+    /* The schema of the open turn, for a CLI that takes one at its start. */
+    private sessionSchema(): ChatOutputSchema | undefined {
+        const turn = this.info.activeTurnId === null ? undefined : this.thread.get(this.info.activeTurnId);
+
+        return this.options.provider.capabilities.structuredOutput === 'session' && turn?.kind === 'turn' ? turn.outputSchema : undefined;
     }
 
     private loadsProjectConfig(): boolean {
@@ -3143,10 +3234,13 @@ export class ChatSession {
 
     /*
      * Whether messages wait for the new process, as they do behind a held Codex send. A change of the host alone
-     * holds none: they go to the process there is, which is replaced once it is free.
+     * holds none: they go to the process there is, which is replaced once it is free. With `message`, whether that one
+     * waits, which it also does for a schema of its own that the process was not started with.
      */
-    private holdsMessages(): boolean {
-        return this.lostSend !== null || (this.changedByPick() && this.replacementWaits());
+    private holdsMessages(message?: { outputSchema?: ChatOutputSchema }): boolean {
+        const waitsForSchema = message !== undefined && this.movesSchema(message) && (this.info.activeTurnId !== null || this.processWorks());
+
+        return this.lostSend !== null || waitsForSchema || (this.changedByPick() && this.replacementWaits());
     }
 
     /* The work a held message waits for, a command a person can stop first, and that command's task. */
@@ -3182,7 +3276,7 @@ export class ChatSession {
         }
 
         const paused = this.info.queuePaused === true && !this.sendAfterReplacement;
-        const held = this.queue.length > 0 && this.info.activeTurnId === null && !paused && this.holdsMessages();
+        const held = this.queue.length > 0 && this.info.activeTurnId === null && !paused && this.holdsMessages(this.queue[0]);
         const task = held ? this.heldBy().task : undefined;
         const next = held ? (task === undefined ? {} : { task }) : undefined;
 
@@ -3203,6 +3297,7 @@ export class ChatSession {
             !this.replaceProcess &&
             this.info.account === this.launchedAccount &&
             this.info.cwd === this.launchedCwd &&
+            !this.movesSchema() &&
             this.launchedAsHostAsks()
         );
     }
@@ -3318,6 +3413,8 @@ export class ChatSession {
         this.launchedProjectConfig = projectConfig;
         const memoryFolder = this.memoryFolder();
         this.launchedMemoryFolder = memoryFolder;
+        const outputSchema = this.sessionSchema();
+        this.launchedSchema = schemaKey(outputSchema);
         this.replacing = replacing;
         this.launchedResume = replacing === null ? info.agentSessionId : null;
         this.conversationLost = false;
@@ -3344,6 +3441,7 @@ export class ChatSession {
             ...(folders.length > 0 ? { folders } : {}),
             ...(projectConfig ? {} : { projectConfig }),
             ...(memoryFolder === undefined ? {} : { memoryFolder }),
+            ...(outputSchema === undefined ? {} : { outputSchema }),
             ...(this.options.promptSuggestions?.() ? { promptSuggestions: true } : {}),
             ...(this.options.subagent?.() ? { subagent: true } : {}),
             ...(this.options.owesWake ? { owesWake: this.options.owesWake } : {}),
@@ -3850,6 +3948,7 @@ export class ChatSession {
             // The CLI opened this turn itself; it takes a checkpoint like any other, so the card can
             // show what the agent changed while nobody was watching.
             this.turnOpened();
+            this.noteSessionSchema(activeTurnId);
             void this.checkpoint(activeTurnId);
             this.options.persist();
         }
@@ -3903,6 +4002,15 @@ export class ChatSession {
         }
 
         this.syncQueueHeld();
+    }
+
+    /* A turn the CLI opens by itself answers in the schema of its process as well, such as one about background work. */
+    private noteSessionSchema(turnId: string): void {
+        const turn = this.thread.get(turnId);
+
+        if (this.launchedSchema !== null && turn?.kind === 'turn') {
+            this.emit([this.thread.upsert({ ...turn, outputSchema: JSON.parse(this.launchedSchema) as ChatOutputSchema })]);
+        }
     }
 
     private pauseQueue(paused: boolean): void {

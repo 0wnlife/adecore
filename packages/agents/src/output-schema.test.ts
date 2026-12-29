@@ -1,0 +1,182 @@
+import { describe, expect, test } from 'bun:test';
+import { z } from 'zod';
+import { jsonAnswer, outputSchemaProblem, readOutputSchema, structuredOutputOf } from './output-schema.ts';
+
+function object(properties: Record<string, unknown>, rest: Record<string, unknown> = {}): Record<string, unknown> {
+    return { type: 'object', properties, ...rest };
+}
+
+/* What is wrong with `value` under `rule`, as one property of the answer. */
+function errorsOf(rule: unknown, value: unknown, rest: Record<string, unknown> = {}): readonly string[] {
+    const schema = object({ at: rule }, rest);
+    expect(outputSchemaProblem(schema)).toBeNull();
+    const output = structuredOutputOf(schema, { value: { at: value } });
+
+    return output.state === 'valid' ? [] : (output.errors ?? []);
+}
+
+describe('a schema a turn can answer in', () => {
+    test('is taken as a copy, so a later change of the caller does not reach it', () => {
+        const given = object({ name: { type: 'string' } });
+        const read = readOutputSchema(given);
+        given.type = 'array';
+
+        expect(read).toEqual({ schema: object({ name: { type: 'string' } }) });
+    });
+
+    test('is what zod writes for an ordinary object', () => {
+        const schema = z.toJSONSchema(
+            z.object({
+                verdict: z.enum(['accept', 'reject']),
+                at: z.string().max(40).optional(),
+                score: z.int().min(0).max(10).nullable(),
+                reasons: z.array(z.object({ text: z.string(), weight: z.number().default(1) })).min(1),
+                more: z.record(z.string(), z.union([z.string(), z.boolean()]))
+            })
+        );
+
+        expect(outputSchemaProblem(schema)).toBeNull();
+        const value = { verdict: 'accept', score: null, reasons: [{ text: 'fine', weight: 2 }], more: { ok: true } };
+        expect(structuredOutputOf(schema, { value })).toEqual({ state: 'valid', value });
+    });
+
+    const refused: [string, unknown, string][] = [
+        ['no object', 'text', 'root'],
+        ['nothing', undefined, 'root'],
+        ['a list at its root', { type: 'array', items: {} }, 'root'],
+        ['no type at its root', { properties: {} }, 'root'],
+        ['an unknown type', object({ at: { type: 'nonsense' } }), '#/properties/at/type'],
+        ['a keyword of the wrong kind', object({ at: { minLength: '3' } }), '#/properties/at/minLength'],
+        ['a pattern', object({ at: { type: 'string', pattern: '^(a+)+$' } }), '#/properties/at/pattern is not supported'],
+        ['patternProperties', object({}, { patternProperties: { '^(a+)+$': {} } }), '#/patternProperties is not supported'],
+        ['a keyword nobody knows', object({ at: { requierd: [] } }), 'requierd is not supported'],
+        ['the old form of a tuple', object({ at: { items: [{}] } }), '#/properties/at/items must be a schema'],
+        ['a remote reference', object({ at: { $ref: 'https://example.com/schema.json' } }), 'inside this one'],
+        ['a reference to nothing', object({ at: { $ref: '#/$defs/gone' } }), 'inside this one'],
+        ['a reference to what is no schema', object({ at: { $ref: '#/required' } }, { required: ['at'] }), 'inside this one'],
+        ['a reference into the prototype', object({ at: { $ref: '#/constructor' } }), 'inside this one'],
+        ['more than it may weigh', object({ at: { description: 'x'.repeat(17_000) } }), 'larger than 16 KiB']
+    ];
+
+    for (const [name, schema, problem] of refused) {
+        test(`is not one with ${name}`, () => {
+            expect(outputSchemaProblem(schema)).toContain(problem);
+        });
+    }
+
+    test('is not one that nests too deep or refers to itself as an object', () => {
+        let deep: Record<string, unknown> = {};
+
+        for (let i = 0; i < 40; i++) {
+            deep = { not: deep };
+        }
+
+        const circular = object({});
+        circular.properties = { again: circular };
+
+        expect(outputSchemaProblem(object({ deep }))).toContain('nests deeper');
+        expect(outputSchemaProblem(circular)).toContain('not JSON');
+    });
+});
+
+describe('an answer held to its schema', () => {
+    const cases: [string, unknown, unknown[], unknown[]][] = [
+        ['type', { type: ['string', 'null'] }, ['a', null], [1, {}, []]],
+        ['integer', { type: 'integer' }, [1, -3, 2.0], [1.5, '1']],
+        ['number', { type: 'number' }, [1, 1.5], [null]],
+        ['enum', { enum: ['a', 1, null, { x: 1, y: 2 }] }, ['a', 1, null, { y: 2, x: 1 }], ['b', '1', { x: 1 }]],
+        ['const', { const: false }, [false], [0, null]],
+        ['string length', { minLength: 1, maxLength: 2 }, ['a', '😀😀'], ['', 'abc']],
+        ['range', { minimum: 1, exclusiveMaximum: 3 }, [1, 2.9], [0, 3]],
+        ['open range', { exclusiveMinimum: 1, maximum: 3 }, [1.1, 3], [1, 4]],
+        ['multipleOf', { multipleOf: 0.1 }, [0.3, 7, 0], [0.35, 10_000_000_000.05]],
+        ['list length', { minItems: 1, maxItems: 2 }, [[1], [1, 2]], [[], [1, 2, 3]]],
+        ['items', { items: { type: 'string' } }, [[], ['a']], [['a', 1]]],
+        ['a tuple', { prefixItems: [{ type: 'string' }], items: false }, [['a'], []], [[1], ['a', 'b']]],
+        [
+            'uniqueItems',
+            { uniqueItems: true },
+            [[1, '1', { a: 1 }]],
+            [
+                [
+                    { a: 1, b: 2 },
+                    { b: 2, a: 1 }
+                ]
+            ]
+        ],
+        ['required', { required: ['a'] }, [{ a: null }], [{}, { b: 1 }]],
+        ['a closed object', { properties: { a: {} }, additionalProperties: false }, [{}, { a: 1 }], [{ b: 1 }]],
+        ['other properties', { additionalProperties: { type: 'number' } }, [{ a: 1 }], [{ a: 'x' }]],
+        ['property count', { minProperties: 1, maxProperties: 1 }, [{ a: 1 }], [{}, { a: 1, b: 1 }]],
+        ['propertyNames', { propertyNames: { maxLength: 1 } }, [{ a: 1 }], [{ ab: 1 }]],
+        ['anyOf', { anyOf: [{ type: 'string' }, { minimum: 5 }] }, ['a', 6], [4]],
+        ['oneOf', { oneOf: [{ minimum: 1 }, { minimum: 5 }] }, [2], [0, 6]],
+        ['allOf', { allOf: [{ minimum: 1 }, { maximum: 5 }] }, [2], [0, 6]],
+        ['not', { not: { type: 'string' } }, [1], ['a']],
+        ['a rule for another type', { minLength: 3, minimum: 3, minItems: 3 }, [true, null], []],
+        ['never', false, [], [1]]
+    ];
+
+    for (const [name, rule, valid, invalid] of cases) {
+        test(name, () => {
+            for (const value of valid) {
+                expect(errorsOf(rule, value)).toEqual([]);
+            }
+
+            for (const value of invalid) {
+                expect(errorsOf(rule, value)).not.toEqual([]);
+            }
+        });
+    }
+
+    test('says where each problem is', () => {
+        const schema = object({ list: { items: object({ 'a/b': { type: 'string' } }, { required: ['id'] }) } }, { required: ['name'] });
+
+        expect(structuredOutputOf(schema, { value: { list: [{ 'a/b': 1, id: 1 }, {}] } })).toEqual({
+            state: 'invalid',
+            errors: ['/: must have "name"', '/list/0/a~1b: must be string', '/list/1: must have "id"'],
+            value: { list: [{ 'a/b': 1, id: 1 }, {}] }
+        });
+    });
+
+    test('follows a reference, also one a schema makes to itself', () => {
+        const node = object({ next: { $ref: '#/$defs/node' }, name: { type: 'string' } }, { required: ['name'] });
+        const rest = { $defs: { node } };
+
+        expect(errorsOf({ $ref: '#/$defs/node' }, { name: 'a', next: { name: 'b' } }, rest)).toEqual([]);
+        expect(errorsOf({ $ref: '#/$defs/node' }, { name: 'a', next: {} }, rest)).toEqual(['/at/next: must have "name"']);
+    });
+
+    test('reads a property named after one of the prototype as any other', () => {
+        const value = JSON.parse('{"__proto__": 1}') as unknown;
+
+        expect(errorsOf({ properties: { a: {} }, additionalProperties: false }, value)).toEqual(['/at/__proto__: is not allowed']);
+        expect(errorsOf({ required: ['toString'] }, {})).toEqual(['/at: must have "toString"']);
+    });
+
+    test('gives up on a schema that asks for endless work', () => {
+        const $defs: Record<string, unknown> = { d0: {} };
+
+        for (let i = 1; i <= 60; i++) {
+            $defs[`d${i}`] = { allOf: [{ $ref: `#/$defs/d${i - 1}` }, { $ref: `#/$defs/d${i - 1}` }] };
+        }
+
+        expect(errorsOf({ $ref: '#/$defs/d60' }, 1, { $defs })).toEqual(['/: takes too much work to check']);
+        expect(errorsOf({ $ref: '#/$defs/loop' }, 1, { $defs: { loop: { $ref: '#/$defs/loop' } } })).toEqual(['/: takes too much work to check']);
+    });
+
+    test('names a bounded number of problems', () => {
+        expect(errorsOf({ items: { type: 'string' } }, Array(500).fill(1))).toHaveLength(20);
+    });
+});
+
+test('a turn without an answer is missing one, and an answer the CLI turned down is invalid with its reason', () => {
+    expect(structuredOutputOf(object({}), undefined)).toEqual({ state: 'missing' });
+    expect(structuredOutputOf(object({}), { errors: ['too short'], value: 1 })).toEqual({ state: 'invalid', errors: ['too short'], value: 1 });
+});
+
+test('an answer given as text has to be JSON and nothing else', () => {
+    expect(jsonAnswer(' {"a":1}\n')).toEqual({ value: { a: 1 } });
+    expect(jsonAnswer('  ')).toBeUndefined();
+    expect(jsonAnswer('Sure: {"a":1}')).toMatchObject({ errors: [expect.stringContaining('is not JSON')], value: 'Sure: {"a":1}' });
+});

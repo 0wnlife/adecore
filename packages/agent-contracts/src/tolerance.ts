@@ -9,6 +9,7 @@ import type {
     ChatItem,
     ChatQuestionItem,
     ChatRequestKind,
+    ChatStructuredOutput,
     ChatTurnLimit,
     ChatUnknownEvent,
     ChatUnknownItem
@@ -44,6 +45,7 @@ export type OpenWords = {
     ChatFailureKind: ChatFailure['kind'];
     ChatGoalStatus: ChatGoalStatus;
     ChatRequestKind: ChatRequestKind;
+    ChatStructuredOutputState: ChatStructuredOutput['state'];
     ChatTurnLimitKind: ChatTurnLimit['kind'];
     RuntimeMode: RuntimeMode;
     TaskPauseKind: NonNullable<Task['paused']>['kind'];

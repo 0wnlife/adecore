@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { accessSync, constants } from 'node:fs';
-import { attachmentImageMime, type ChatGoal, type ChatGoalAction, type ChatSkill, type ModelSelection } from '@adecore/agent-contracts';
+import { attachmentImageMime, type ChatGoal, type ChatGoalAction, type ChatOutputSchema, type ChatSkill, type ModelSelection } from '@adecore/agent-contracts';
 import { withTimeout } from '@adecore/utils/async';
 import { isRecord } from '@adecore/utils/record';
 import { systemClock } from '../clock.ts';
 import { errorText } from '../error-text.ts';
+import { jsonAnswer } from '../output-schema.ts';
 import type { ApprovalDecision, BackendChange, BackendEvent, BackendHost, BackendLaunch, ChatBackend, TurnInput } from './backend.ts';
 import { codexMcpArgs } from './cli-mcp.ts';
 import { codexGoal, CodexProtocol, spentUntil } from './codex-protocol.ts';
@@ -168,7 +169,11 @@ export class CodexBackend implements ChatBackend {
     // A turn Codex opened by itself, such as a goal turn that on a resume (Codex 0.166.0) is already running once the handshake ends.
     private selfTurnId: string | null = null;
     // A prompt that came in during that turn while the goal is active; a `turn/start` beside it would collide, so it goes out once the turn ends.
-    private heldPrompt: { nativeInput: unknown[]; promptId: string | undefined; context: string | null } | null = null;
+    private heldPrompt: { nativeInput: unknown[]; promptId: string | undefined; context: string | null; outputSchema: ChatOutputSchema | undefined } | null =
+        null;
+    // Whether the turn asked for has a schema, and the turn that runs with one, whose last message is then its answer in JSON.
+    private asksSchema = false;
+    private schemaTurnId: string | null = null;
     // The `/goal` command at work, whose turn a Stop can overtake while its goal requests still run.
     private goalCommand: { stopped: boolean } | null = null;
     // Steers Codex answered but has not written down yet, by the id it echoes on the user message once it did.
@@ -453,21 +458,22 @@ export class CodexBackend implements ChatBackend {
 
         // Only a goal turn is known to collide (the 0.166.0 goal-resume capture); any other turn Codex opened itself takes the prompt as before.
         if (this.selfTurnId !== null && this.goalNow?.status === 'active') {
-            this.heldPrompt = { nativeInput, promptId: input.promptId, context };
+            this.heldPrompt = { nativeInput, promptId: input.promptId, context, outputSchema: input.outputSchema };
 
             return;
         }
 
-        this.startTurn(nativeInput, input.promptId);
+        this.startTurn(nativeInput, input.promptId, input.outputSchema);
     }
 
-    private startTurn(nativeInput: unknown[], promptId: string | undefined): void {
+    private startTurn(nativeInput: unknown[], promptId: string | undefined, outputSchema: ChatOutputSchema | undefined): void {
         this.turnUnnamed = true;
         this.promptId = promptId ?? null;
-        this.request('turn/start', this.turnStartParams(nativeInput), () => this.acceptPrompt(promptId));
+        this.request('turn/start', this.turnStartParams(nativeInput, outputSchema), () => this.acceptPrompt(promptId));
     }
 
-    private turnStartParams(nativeInput: unknown[]): Record<string, unknown> {
+    private turnStartParams(nativeInput: unknown[], outputSchema?: ChatOutputSchema): Record<string, unknown> {
+        this.asksSchema = outputSchema !== undefined;
         const effort = this.selection.options.effort;
         const tier = codexServiceTier(this.selection);
         const cyber = this.cyberProgram(this.selection.model);
@@ -478,7 +484,8 @@ export class CodexBackend implements ChatBackend {
             model: this.selection.model,
             ...(typeof effort === 'string' ? { effort } : {}),
             ...(tier === null ? {} : { serviceTier: tier }),
-            ...(cyber === null ? {} : { cyberAccessProgram: cyber })
+            ...(cyber === null ? {} : { cyberAccessProgram: cyber }),
+            ...(outputSchema === undefined ? {} : { outputSchema })
         };
     }
 
@@ -565,7 +572,7 @@ export class CodexBackend implements ChatBackend {
             const nativeInput = command.kind === 'set' ? this.takeInput({ ...input, text: command.objective }).nativeInput : [];
             this.turnUnnamed = true;
             this.promptId = input.promptId ?? null;
-            await transport.request('turn/start', this.turnStartParams(nativeInput));
+            await transport.request('turn/start', this.turnStartParams(nativeInput, input.outputSchema));
 
             if (this.transport !== transport) {
                 return;
@@ -1124,12 +1131,18 @@ export class CodexBackend implements ChatBackend {
 
             if (!this.turnUnnamed) {
                 this.selfTurnId = nativeTurnId;
+            } else if (this.asksSchema) {
+                this.schemaTurnId = nativeTurnId;
             }
+
+            this.asksSchema = false;
 
             this.acceptPrompt(this.promptId ?? undefined);
         }
 
-        for (const event of events) {
+        for (const told of events) {
+            const event = this.withAnswer(told);
+
             if (event.type === 'turn.done' && this.selfTurnId !== null && event.native?.turnId === this.selfTurnId) {
                 const held = this.heldPrompt;
                 this.selfTurnId = null;
@@ -1137,7 +1150,7 @@ export class CodexBackend implements ChatBackend {
                 // The chat already opened the held prompt's turn, so the goal turn's work stays in it and only its own answer ends it.
                 if (held !== null && event.state === 'done') {
                     this.heldPrompt = null;
-                    this.startTurn(held.nativeInput, held.promptId);
+                    this.startTurn(held.nativeInput, held.promptId, held.outputSchema);
 
                     continue;
                 }
@@ -1177,6 +1190,18 @@ export class CodexBackend implements ChatBackend {
                 this.interrupt();
             }
         }
+    }
+
+    /* Codex has no field for the answer in a schema: the turn's final message is that JSON. */
+    private withAnswer(event: BackendEvent): BackendEvent {
+        if (event.type !== 'turn.done' || this.schemaTurnId === null || event.native?.turnId !== this.schemaTurnId) {
+            return event;
+        }
+
+        this.schemaTurnId = null;
+        const answer = event.state === 'done' ? jsonAnswer(this.protocol.turnAnswer ?? '') : undefined;
+
+        return answer === undefined ? event : { ...event, answer };
     }
 
     /* A steer is taken once Codex echoes its id on a user message of this thread; a turn that ends first left it out. */

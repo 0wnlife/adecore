@@ -154,6 +154,21 @@ export type ChatUiAnswer = z.infer<typeof ChatUiAnswerSchema>;
 export const ChatQuoteSourceSchema = z.object({ itemId: z.string().min(1).max(256) });
 export type ChatQuoteSource = z.infer<typeof ChatQuoteSourceSchema>;
 
+/* The JSON Schema a turn answers in, with an object at its root. */
+export const ChatOutputSchemaSchema = z.record(z.string(), z.unknown());
+export type ChatOutputSchema = z.infer<typeof ChatOutputSchemaSchema>;
+
+/*
+ * What a finished turn answered in its schema. `valid` has the `value`, which the host checked itself. `invalid` has what
+ * was wrong with it in `errors`, and the `value` when there was one to show. `missing` is a turn that ended without one.
+ */
+export const ChatStructuredOutputSchema = z.object({
+    state: openValues(z.enum(['valid', 'invalid', 'missing']), 'ChatStructuredOutputState'),
+    value: z.unknown().optional(),
+    errors: z.array(z.string()).optional()
+});
+export type ChatStructuredOutput = z.infer<typeof ChatStructuredOutputSchema>;
+
 // A message typed while a turn was running; the daemon sends it when that turn settles.
 export const ChatQueuedMessageSchema = z.object({
     id: z.string().min(1),
@@ -168,6 +183,8 @@ export const ChatQueuedMessageSchema = z.object({
     uiChoice: ChatUiChoiceOriginSchema.optional(),
     quoteSource: ChatQuoteSourceSchema.optional(),
     references: z.array(z.string()).optional(),
+    // The schema the host wants its turn to answer in, kept so the turn still has it after a restart.
+    outputSchema: ChatOutputSchemaSchema.optional(),
     // The `requestId` it was sent under, so a send repeated after the host restarted finds it.
     requestId: z.string().optional()
 });
@@ -830,6 +847,10 @@ export const ChatTurnItemSchema = z.object({
     summaryFor: ChatIdSchema.optional(),
     // Set on a turn that ended in an error because of a limit rather than a mistake.
     limit: ChatTurnLimitSchema.optional(),
+    // The schema the host asked this turn to answer in; absent on a turn that answers in text alone.
+    outputSchema: ChatOutputSchemaSchema.optional(),
+    // What came of `outputSchema`, on a turn that ended as `done`; a turn that failed or was stopped has none.
+    structuredOutput: ChatStructuredOutputSchema.optional(),
     // Set when `checkpointDiff` lists every file but holds back diffs past the first few; `chat.turnDiff` answers the whole.
     checkpointDiffRef: ChatPayloadRefSchema.optional()
 });

@@ -107,6 +107,8 @@ A new chat starts its first turn without waiting for the person's claude.ai conn
 
 Attached pictures (PNG, JPEG, GIF, WebP) go along as `image` blocks in front of the text, up to 32 MB per message, and the CLI scales a large one down itself. The text still names every attachment by path, and other files, HEIC and SVG included, go by path alone.
 
+An [`outputSchema`](/agents/chats#structured-output) goes to the CLI as the SDK's `outputFormat`, which is part of its command line, so other users of the machine can read it there. It holds for the whole process, which is why the capability is `session`. The backend leaves out `$schema`, since the CLI refuses a schema that names draft 2020-12. The answer is the CLI's `StructuredOutput` tool call, and a call the CLI turned down makes the answer `invalid` with the CLI's reasons.
+
 On Stop, a message sent into the running turn that the CLI has not taken in yet goes back to the queue. With an SDK that lacks the call for this, such a message runs after the Stop.
 
 ### On an API key
@@ -273,5 +275,7 @@ A `ChatProvider` is data plus a backend: `kind`, `name`, `catalog`, `capabilitie
 The optional `ChatBackend.steerTurn(input)` adds user input to the running turn without interrupting it. Resolve `true` only once the CLI accepted it, `false` when the input did not join the turn, and reject when the outcome is unknown. A message answered with `false` waits for a turn of its own. Both the Claude and the Codex backend answer `false` for a message that picks a skill, which their CLIs only load at the start of a turn.
 
 The optional `ChatBackend.stopSubagents(threadIds?)` ends the running turns of the CLI's own subagents, by thread, or of all of them without an argument, and returns the threads it had one for. The session calls it when a person stops a subagent or stops the turn together with its subagents. Without it, their rows are only marked as stopped.
+
+A CLI that can hold an answer to a JSON Schema says so with `capabilities.structuredOutput`. With `turn` the schema is `outputSchema` on each `TurnInput`, as Codex takes it. With `session` it is `outputSchema` on the `BackendLaunch`. The backend puts what the CLI gave in `answer` on `turn.done`, a `BackendAnswer`: `{ value }`, or `{ errors, value? }` for an answer the CLI itself turned down. Leave it out when there was none. The session checks the value and writes the result on the turn.
 
 A changed model, option or runtime mode applies when the next turn starts, as a new process would. With the optional `ChatBackend.reconfigure(change)`, a `BackendChange` of the selection and the mode, the session first asks the running process to take it. Resolve `true` once it took all of it, `false` for a new process. A change of account, working folder, folders or project configuration always starts a new one. The Claude backend changes the model, effort, fast mode and permission mode in place. It needs a new process for a context window that moves where the CLI compacts, and for full access in a process that was not started with it.

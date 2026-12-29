@@ -53,6 +53,16 @@ describe('reading what a newer host sent', () => {
         expect(readTolerant(ChatAttachResultSchema, input)).toEqual({ success: true, data: ChatAttachResultSchema.parse(input), degraded: [] });
     });
 
+    test('keeps a turn whose answer in a schema has a state it does not know', () => {
+        const turn = { id: 'turn-1', kind: 'turn', createdAt: 1, turnId: 'turn-1', state: 'done', endedAt: 2, costUsd: 0 };
+        const answered = { ...turn, outputSchema: { type: 'object' }, structuredOutput: { state: 'valid', value: { count: 1 } } };
+        const future = { ...answered, structuredOutput: { state: 'partial', value: null } };
+
+        expect<unknown>(ChatItemSchema.parse(turn)).toEqual(turn);
+        expect<unknown>(ChatItemSchema.parse(answered)).toEqual(answered);
+        expect<unknown>(readable(ChatItemSchema, future).data).toEqual(future);
+    });
+
     test('keeps an item of an unknown kind in its place with the fields every item has and the item as it came', () => {
         const future = { id: 'future-1', kind: 'future-kind', createdAt: 3, turnId: 'turn-1', shape: { nested: [1] } };
         const { data, degraded } = readable(ChatAttachResultSchema, { info, items: [user, future, approval] });
@@ -172,6 +182,7 @@ describe('the tables that type a tolerant read', () => {
             ChatFailureKind: true,
             ChatGoalStatus: true,
             ChatRequestKind: true,
+            ChatStructuredOutputState: true,
             ChatTurnLimitKind: true,
             RuntimeMode: true,
             TaskPauseKind: true,

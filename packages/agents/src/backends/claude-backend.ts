@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { Readable, Writable } from 'node:stream';
 import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
-import type { ModelSelection, RuntimeMode } from '@adecore/agent-contracts';
+import type { ChatOutputSchema, ModelSelection, RuntimeMode } from '@adecore/agent-contracts';
 import { unrefTimeout } from '@adecore/utils/async';
 import { asError } from '@adecore/utils/errors';
 import type {
@@ -189,6 +189,13 @@ class MessageQueue implements AsyncIterable<SDKUserMessage> {
         this.wake = null;
         wake?.();
     }
+}
+
+/* The CLI refuses a schema that names a draft it does not know, 2020-12 among them (measured on Claude Code 2.1.358). */
+function claudeOutputSchema(schema: ChatOutputSchema): ChatOutputSchema {
+    const { $schema: _draft, ...rest } = schema;
+
+    return rest;
 }
 
 /* What the SDK puts after the executable. A script it would run through a runtime comes first there, and the launch command names it already. */
@@ -545,6 +552,9 @@ export class ClaudeBackend implements ChatBackend {
             systemPrompt: { type: 'preset', preset: 'claude_code', ...(instructions === null ? {} : { append: instructions }) },
             includePartialMessages: true,
             ...(this.launch.promptSuggestions ? { promptSuggestions: true } : {}),
+            ...(this.launch.outputSchema === undefined
+                ? {}
+                : { outputFormat: { type: 'json_schema' as const, schema: claudeOutputSchema(this.launch.outputSchema) } }),
             canUseTool: (toolName, input, permission) => this.askPermission(toolName, input, permission),
             // Without it the SDK declines every elicitation, which tells the MCP server the person refused a question nobody saw.
             onElicitation: (request, { requestId, signal }) => this.askElicitation(request, requestId, signal),

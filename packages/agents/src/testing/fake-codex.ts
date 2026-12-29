@@ -157,8 +157,8 @@ export function fakeCodexWith(options: FakeCodexOptions): FakeCli {
             });
         };
 
-        const agentMessage = (text: string): void => {
-            const entry = item('agentMessage', { text: '', phase: 'final_answer', memoryCitation: null, delivery: null, questions: null });
+        const agentMessage = (text: string, phase = 'final_answer'): void => {
+            const entry = item('agentMessage', { text: '', phase, memoryCitation: null, delivery: null, questions: null });
             started(entry);
             const half = Math.ceil(text.length / 2);
             notify('item/agentMessage/delta', { threadId, turnId, itemId: entry.id, delta: text.slice(0, half) });
@@ -277,6 +277,15 @@ export function fakeCodexWith(options: FakeCodexOptions): FakeCli {
             const user = item('userMessage', { clientId: null, content: [{ type: 'text', text, text_elements: [] }] });
             started(user);
             completed(user);
+
+            // With a schema the final message is the answer and nothing around it.
+            if (text.startsWith('answer:') && typeof params.outputSchema === 'object') {
+                agentMessage('looking into it', 'commentary');
+                agentMessage(text.slice('answer:'.length).trim());
+                turnCompleted('completed');
+
+                return;
+            }
 
             if (goal !== null && (text === goal.objective || text === '')) {
                 io.later(goalStep);

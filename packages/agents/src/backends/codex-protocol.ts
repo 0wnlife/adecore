@@ -328,6 +328,8 @@ export class CodexProtocol {
     // The input the thread shows for an item, so an approval about it can repeat what it is for.
     private readonly toolInputs = new Map<string, RequestOwner & { input: unknown; changes: ChatFileChange[] }>();
     private codexTurnId: string | null = null;
+    // The last message of the turn that is no commentary along the way, which is the answer once the turn completed.
+    private answerText: string | null = null;
     // The row of the turn's plan, which every `turn/plan/updated` replaces and the turn's end settles.
     private planRef: string | null = null;
     // The code of the turn's last error Codex gave up on, kept for the failed turn, whose own error may lack it.
@@ -366,6 +368,11 @@ export class CodexProtocol {
     }
 
     /* The turn Codex is running, what `turn/interrupt` needs. */
+    /* The final message of the turn that runs, or of the last one that completed. */
+    get turnAnswer(): string | null {
+        return this.answerText;
+    }
+
     get turnId(): string | null {
         return this.codexTurnId;
     }
@@ -520,6 +527,7 @@ export class CodexProtocol {
             case 'turn/started':
                 this.codexTurnId = isRecord(params.turn) ? str(params.turn.id) : null;
                 this.failureCode = null;
+                this.answerText = null;
                 events.push({ type: 'turn.started' });
 
                 break;
@@ -1053,6 +1061,10 @@ export class CodexProtocol {
                     events.push({ type: 'question.requested', requestId: ref, questions, async: true });
 
                     return;
+                }
+
+                if (completed && item.phase !== 'commentary') {
+                    this.answerText = str(item.text);
                 }
 
                 this.text(ref, str(item.text) ?? '', completed, events, str(item.phase) ?? undefined);
