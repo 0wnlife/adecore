@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { z } from 'zod';
-import { jsonAnswer, outputSchemaProblem, readOutputSchema, structuredOutputOf } from './output-schema.ts';
+import { checkOutput, jsonAnswer, outputSchemaProblem, readOutputSchema, structuredOutputOf } from './output-schema.ts';
 
 function object(properties: Record<string, unknown>, rest: Record<string, unknown> = {}): Record<string, unknown> {
     return { type: 'object', properties, ...rest };
@@ -14,6 +14,30 @@ function errorsOf(rule: unknown, value: unknown, rest: Record<string, unknown> =
 
     return output.state === 'invalid' ? output.errors : [];
 }
+
+/* Holds a value to `leaf` two to the power of `levels` times, in a schema of little more than a kilobyte. */
+function doubled(leaf: unknown, levels: number): { at: unknown; rest: Record<string, unknown> } {
+    const $defs: Record<string, unknown> = { d0: leaf };
+
+    for (let i = 1; i <= levels; i++) {
+        $defs[`d${i}`] = { allOf: [{ $ref: `#/$defs/d${i - 1}` }, { $ref: `#/$defs/d${i - 1}` }] };
+    }
+
+    return { at: { $ref: `#/$defs/d${levels}` }, rest: { $defs } };
+}
+
+/* A value in as many arrays as `levels`, each with a second item. */
+function wrapped(value: unknown, levels: number): unknown {
+    let whole = value;
+
+    for (let i = 0; i < levels; i++) {
+        whole = [whole, 1];
+    }
+
+    return whole;
+}
+
+const TOO_MUCH = ['/: takes too much work to check'];
 
 describe('a schema a turn can answer in', () => {
     test('is taken as a copy, so a later change of the caller does not reach it', () => {
@@ -175,6 +199,64 @@ describe('an answer held to its schema', () => {
         expect(errorsOf({ $ref: '#/$defs/loop' }, 1, { $defs: { loop: { $ref: '#/$defs/loop' } } })).toEqual(['/: takes too much work to check']);
     });
 
+    test('takes a list as deep as an answer may nest, however many schemas each node is held to', () => {
+        const node = object({ next: { anyOf: [{ type: 'null' }, { allOf: [{ $ref: '#/$defs/node' }] }] } }, { required: ['next'] });
+        const list = (nodes: number, end: unknown): unknown => (nodes === 0 ? end : { next: list(nodes - 1, end) });
+        const rest = { $defs: { node } };
+
+        expect(errorsOf({ $ref: '#/$defs/node' }, list(255, null), rest)).toEqual([]);
+        expect(errorsOf({ $ref: '#/$defs/node' }, list(255, 1), rest)).toHaveLength(1);
+        expect(errorsOf({ $ref: '#/$defs/node' }, list(256, null), rest)).toEqual(['/: nests deeper than 256 values']);
+    });
+
+    test('compares with const and enum only up to the first difference', () => {
+        let looks = 0;
+
+        const watched = new Proxy([wrapped('x'.repeat(20_000), 240), 1], {
+            get: (target, name) => {
+                // The rules on a list ask for its length whether there are any or not.
+                looks += name === 'length' ? 0 : 1;
+
+                return Reflect.get(target, name);
+            }
+        });
+
+        for (const leaf of [{ const: 1 }, { enum: [1, 'x', null, {}] }]) {
+            looks = 0;
+            const { at, rest } = doubled(leaf, 20);
+
+            // Each comparison is one step and never enters the value, so what giving up costs is the steps and nothing more.
+            expect(checkOutput(object({ at }, rest), { at: watched })).toEqual({ errors: TOO_MUCH, steps: 500_001 });
+            expect(looks).toBe(0);
+        }
+
+        expect(checkOutput(object({ at: { const: [2, 'x'.repeat(5000)] } }), { at: [1, 'x'.repeat(5000)] }).steps).toBeLessThan(10);
+        expect(checkOutput(object({ at: { const: 'x'.repeat(5000) } }), { at: 'x'.repeat(5000) }).steps).toBeGreaterThanOrEqual(5000 / 50);
+    });
+
+    test('writes the text of nested items once, and counts it each time it does', () => {
+        const long = 'x'.repeat(100_000);
+        const steps = (rule: unknown, value: unknown, rest: Record<string, unknown> = {}) => checkOutput(object({ at: rule }, rest), { at: value }).steps;
+
+        // The levels add their own few steps, never the length of the string again.
+        const flat = steps({ uniqueItems: true }, wrapped(long, 1));
+        const deep = steps({ uniqueItems: true }, wrapped(long, 240));
+        expect(flat).toBeGreaterThanOrEqual((2 * long.length) / 50);
+        expect(deep - flat).toBeLessThan(240 * 5);
+
+        // Items that have to be unique at every level are written at every level.
+        const tree = { $defs: { tree: { uniqueItems: true, items: { $ref: '#/$defs/tree' } } } };
+        expect(steps({ $ref: '#/$defs/tree' }, wrapped(long, 100), tree)).toBeGreaterThanOrEqual((100 * long.length) / 50);
+        expect(errorsOf({ $ref: '#/$defs/tree' }, wrapped(long, 240), tree)).toEqual(TOO_MUCH);
+    });
+
+    test('counts what it reads of a text, and what sorting long names takes', () => {
+        const names = Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`${'y'.repeat(1000)}${i}`, i]));
+
+        expect(checkOutput(object({ at: { maxLength: 1 } }), { at: '\u{1F600}'.repeat(50_000) }).steps).toBeGreaterThanOrEqual(100_000 / 50);
+        expect(checkOutput(object({ at: { uniqueItems: true } }), { at: [names] }).steps).toBeGreaterThan((3 * 100 * 1000) / 50);
+    });
+
     test('counts every key and item it looks at, so a wide answer is given up on as soon as a small one', () => {
         const wide = Array.from({ length: 1000 }, (_, i) => i);
         const values = [wide, Object.fromEntries(wide.map((i) => [`key${i}`, i]))];
@@ -209,6 +291,25 @@ describe('an answer held to its schema', () => {
     test('names a bounded number of problems, each of a bounded length', () => {
         expect(errorsOf({ items: { type: 'string' } }, Array(500).fill(1))).toHaveLength(20);
         expect(errorsOf({ additionalProperties: false }, { ['x'.repeat(10_000)]: 1 })[0]!.length).toBe(500);
+    });
+
+    test('holds what a CLI says of an answer to the same number and length', () => {
+        const said = Array.from({ length: 30 }, (_, i) => `${i}: ${'x'.repeat(10_000)}`);
+        const kept = said.slice(0, 20).map((error) => error.slice(0, 500));
+        const large = 'x'.repeat(1024 * 1024);
+
+        expect(structuredOutputOf(object({}), { errors: said, value: 1 })).toEqual({ state: 'invalid', errors: kept, value: 1 });
+        expect(structuredOutputOf(object({}), { errors: said, value: large })).toEqual({
+            state: 'invalid',
+            errors: [...kept.slice(0, 19), '/: is larger than 1 MiB']
+        });
+    });
+
+    test('says of a schema it cannot read that the answer was not checked', () => {
+        expect(checkOutput({ type: 'object', pattern: 'a' }, {})).toEqual({
+            errors: ['/: could not be checked (#/pattern is not supported)'],
+            steps: 0
+        });
     });
 
     test('keeps no answer that nests too deep or is too large, also where no rule is about it', () => {

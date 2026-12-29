@@ -11,9 +11,16 @@ import { errorText } from './error-text.ts';
 // Claude Code takes the schema on its command line, and Windows allows 32,767 characters for the whole of that.
 const MAX_SCHEMA_BYTES = 16 * 1024;
 const MAX_SCHEMA_DEPTH = 32;
-// A few hundred bytes of nested `$ref` can ask for more work than ever ends. Every key and item a check looks at counts.
+// A few hundred bytes of nested `$ref` can ask for more work than ever ends. Every key and item a check looks at counts,
+// and so does every piece of text it reads or writes.
 const MAX_STEPS = 500_000;
+const CHARACTERS_PER_STEP = 50;
 const MAX_VALUE_DEPTH = 256;
+// How many schemas in a row one value can be held to through `$ref`, `allOf` and the like, which a schema that points at
+// itself does without end. It starts again for each property and item, so it says nothing of how deep an answer nests.
+const MAX_HOPS = 256;
+// Both together, since a check calls itself for either and the stack ends somewhere.
+const MAX_NESTED_CHECKS = 4096;
 // An answer stays on its turn, which the host writes to disk and sends to every client that has the chat open.
 const MAX_ANSWER_BYTES = 1024 * 1024;
 const MAX_ERRORS = 20;
@@ -265,8 +272,16 @@ export function outputSchemaProblem(schema: unknown): string | null {
     return 'problem' in read ? read.problem : null;
 }
 
+const isHighSurrogate = (unit: number): boolean => unit >= 0xd800 && unit <= 0xdbff;
+const isLowSurrogate = (unit: number): boolean => unit >= 0xdc00 && unit <= 0xdfff;
+
 function typeOf(value: unknown): string {
     return value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value;
+}
+
+/* A name as an error quotes it. The answer picks it, so it can be most of a megabyte, of which an error shows little. */
+function quoted(name: string | number): string {
+    return String(name).slice(0, MAX_ERROR_LENGTH);
 }
 
 /* Where a value sits in the answer, written out only for an error that is kept. */
@@ -279,7 +294,7 @@ function pointer(place: Place | null): string {
     const names: string[] = [];
 
     for (let at = place; at !== null; at = at.parent) {
-        names.unshift(token(String(at.name)));
+        names.unshift(token(quoted(at.name)));
     }
 
     return `/${names.join('/')}`;
@@ -305,8 +320,8 @@ class Failures {
 }
 
 class Check {
+    steps = 0;
     private readonly inspected: Inspected;
-    private steps = 0;
 
     constructor(inspected: Inspected) {
         this.inspected = inspected;
@@ -314,7 +329,7 @@ class Check {
 
     run(value: unknown): readonly string[] {
         const failures = new Failures(MAX_ERRORS);
-        this.check(this.inspected.root, value, null, failures, 0);
+        this.check(this.inspected.root, value, null, failures, 0, 0);
 
         return failures.texts;
     }
@@ -327,17 +342,22 @@ class Check {
         }
     }
 
-    private passes(schema: Schema, value: unknown, depth: number): boolean {
+    private spendText(length: number): void {
+        this.spend(Math.ceil(length / CHARACTERS_PER_STEP));
+    }
+
+    private passes(schema: Schema, value: unknown, hops: number, nested: number): boolean {
         const failures = new Failures(0);
-        this.check(schema, value, null, failures, depth);
+        this.check(schema, value, null, failures, hops, nested);
 
         return !failures.any;
     }
 
-    private check(schema: Schema, value: unknown, place: Place | null, failures: Failures, depth: number): void {
+    /* `hops` counts the schemas this same value was already held to on the way here, `nested` every check around this one. */
+    private check(schema: Schema, value: unknown, place: Place | null, failures: Failures, hops: number, nested: number): void {
         this.spend(1);
 
-        if (depth > MAX_VALUE_DEPTH) {
+        if (hops > MAX_HOPS || nested > MAX_NESTED_CHECKS) {
             throw new TooMuchWork();
         }
 
@@ -352,7 +372,7 @@ class Check {
         const target = schema.$ref === undefined ? undefined : this.inspected.refs.get(schema.$ref);
 
         if (target !== undefined) {
-            this.check(target, value, place, failures, depth + 1);
+            this.check(target, value, place, failures, hops + 1, nested + 1);
         }
 
         if (schema.type !== undefined) {
@@ -365,31 +385,27 @@ class Check {
             }
         }
 
-        if (schema.enum !== undefined) {
-            const key = this.keyOf(value);
-
-            if (!schema.enum.some((entry) => this.keyOf(entry) === key)) {
-                failures.add(place, () => 'must be one of the values of enum');
-            }
+        if (schema.enum !== undefined && !schema.enum.some((entry) => this.same(entry, value))) {
+            failures.add(place, () => 'must be one of the values of enum');
         }
 
-        if (Object.hasOwn(schema, 'const') && this.keyOf(schema.const) !== this.keyOf(value)) {
+        if (Object.hasOwn(schema, 'const') && !this.same(schema.const, value)) {
             failures.add(place, () => 'must be the value of const');
         }
 
         for (const entry of schema.allOf ?? []) {
-            this.check(entry, value, place, failures, depth + 1);
+            this.check(entry, value, place, failures, hops + 1, nested + 1);
         }
 
-        if (schema.anyOf !== undefined && !schema.anyOf.some((entry) => this.passes(entry, value, depth + 1))) {
+        if (schema.anyOf !== undefined && !schema.anyOf.some((entry) => this.passes(entry, value, hops + 1, nested + 1))) {
             failures.add(place, () => 'must match a schema of anyOf');
         }
 
-        if (schema.oneOf !== undefined && schema.oneOf.filter((entry) => this.passes(entry, value, depth + 1)).length !== 1) {
+        if (schema.oneOf !== undefined && schema.oneOf.filter((entry) => this.passes(entry, value, hops + 1, nested + 1)).length !== 1) {
             failures.add(place, () => 'must match exactly one schema of oneOf');
         }
 
-        if (schema.not !== undefined && this.passes(schema.not, value, depth + 1)) {
+        if (schema.not !== undefined && this.passes(schema.not, value, hops + 1, nested + 1)) {
             failures.add(place, () => 'must not match the schema of not');
         }
 
@@ -398,9 +414,9 @@ class Check {
         } else if (typeof value === 'number') {
             this.checkNumber(schema, value, place, failures);
         } else if (Array.isArray(value)) {
-            this.checkArray(schema, value, place, failures, depth);
+            this.checkArray(schema, value, place, failures, nested);
         } else if (isRecord(value)) {
-            this.checkObject(schema, value, place, failures, depth);
+            this.checkObject(schema, value, place, failures, nested);
         }
     }
 
@@ -409,12 +425,14 @@ class Check {
             return;
         }
 
-        this.spend(Math.ceil(value.length / 100));
+        this.spendText(value.length);
         // JSON Schema counts code points, where `length` counts a character outside the basic plane twice.
-        let length = 0;
+        let { length } = value;
 
-        for (const _ of value) {
-            length += 1;
+        for (let i = 1; i < value.length; i++) {
+            if (isLowSurrogate(value.charCodeAt(i)) && isHighSurrogate(value.charCodeAt(i - 1))) {
+                length -= 1;
+            }
         }
 
         if (minLength !== undefined && length < minLength) {
@@ -455,7 +473,7 @@ class Check {
         }
     }
 
-    private checkArray(schema: Rules, value: readonly unknown[], place: Place | null, failures: Failures, depth: number): void {
+    private checkArray(schema: Rules, value: readonly unknown[], place: Place | null, failures: Failures, nested: number): void {
         const { minItems, maxItems, uniqueItems, items, prefixItems = [] } = schema;
 
         if (minItems !== undefined && value.length < minItems) {
@@ -477,12 +495,12 @@ class Check {
             const rule = prefixItems[i] ?? items;
 
             if (rule !== undefined) {
-                this.check(rule, value[i], { parent: place, name: i }, failures, depth + 1);
+                this.check(rule, value[i], { parent: place, name: i }, failures, 0, nested + 1);
             }
         }
     }
 
-    private checkObject(schema: Rules, value: Record<string, unknown>, place: Place | null, failures: Failures, depth: number): void {
+    private checkObject(schema: Rules, value: Record<string, unknown>, place: Place | null, failures: Failures, nested: number): void {
         const { properties, additionalProperties, propertyNames, required = [], minProperties, maxProperties } = schema;
         this.spend(required.length);
 
@@ -516,69 +534,129 @@ class Check {
             const at: Place = { parent: place, name };
 
             if (rule !== undefined) {
-                this.check(rule, value[name], at, failures, depth + 1);
+                this.check(rule, value[name], at, failures, 0, nested + 1);
             }
 
-            if (propertyNames !== undefined && !this.passes(propertyNames, name, depth + 1)) {
-                failures.add(at, () => `must not have a property named "${name}"`);
+            if (propertyNames !== undefined && !this.passes(propertyNames, name, 0, nested + 1)) {
+                failures.add(at, () => `must not have a property named "${quoted(name)}"`);
             }
         }
+    }
+
+    /* Whether two JSON values are the same one, whatever order their keys came in. Stops at the first difference. */
+    private same(one: unknown, other: unknown): boolean {
+        this.spend(1);
+
+        if (typeof one === 'string' && typeof other === 'string') {
+            if (one.length !== other.length) {
+                return false;
+            }
+
+            this.spendText(one.length);
+
+            return one === other;
+        }
+
+        if (Array.isArray(one) && Array.isArray(other)) {
+            return one.length === other.length && one.every((entry, i) => this.same(entry, other[i]));
+        }
+
+        if (isRecord(one) && isRecord(other)) {
+            const names = Object.keys(one);
+            const count = Object.keys(other).length;
+            this.spend(names.length + count);
+
+            return names.length === count && names.every((name) => Object.hasOwn(other, name) && this.same(one[name], other[name]));
+        }
+
+        return one === other;
     }
 
     /* One text per JSON value, whatever order its keys came in. */
-    private keyOf(value: unknown, depth = 0): string {
+    private keyOf(value: unknown): string {
+        const parts: string[] = [];
+        this.writeKey(value, parts);
+        this.spendText(parts.reduce((length, part) => length + part.length, 0));
+
+        return parts.join('');
+    }
+
+    /* Adds the text of a value to that of the values around it, so a text is put together once and not at every level. */
+    private writeKey(value: unknown, parts: string[]): void {
         this.spend(1);
 
-        if (depth > MAX_VALUE_DEPTH) {
-            throw new TooMuchWork();
-        }
-
         if (Array.isArray(value)) {
-            return `[${value.map((entry) => this.keyOf(entry, depth + 1)).join()}]`;
-        }
+            parts.push('[');
 
-        if (isRecord(value)) {
-            return `{${Object.keys(value)
-                .sort()
-                .map((name) => `${this.keyOf(name)}:${this.keyOf(value[name], depth + 1)}`)
-                .join()}}`;
-        }
+            for (const entry of value) {
+                this.writeKey(entry, parts);
+                parts.push(',');
+            }
 
-        if (typeof value === 'string') {
-            this.spend(Math.ceil(value.length / 100));
-        }
+            parts.push(']');
+        } else if (isRecord(value)) {
+            parts.push('{');
 
-        // JSON writes -0 as 0, which is the same number to a schema too.
-        return JSON.stringify(value) ?? 'undefined';
+            for (const name of this.sortedNames(value)) {
+                this.writeKey(name, parts);
+                parts.push(':');
+                this.writeKey(value[name], parts);
+                parts.push(',');
+            }
+
+            parts.push('}');
+        } else {
+            if (typeof value === 'string') {
+                this.spendText(value.length);
+            }
+
+            // JSON writes -0 as 0, which is the same number to a schema too.
+            parts.push(JSON.stringify(value) ?? 'undefined');
+        }
+    }
+
+    /* Sorting compares every name about as often as their number can be halved, and names can be alike for most of their length. */
+    private sortedNames(value: Record<string, unknown>): string[] {
+        const names = Object.keys(value);
+        const length = names.reduce((sum, name) => sum + name.length, 0);
+        this.spend(Math.ceil(((names.length + length / CHARACTERS_PER_STEP) * Math.log2(names.length + 1)) / 4));
+
+        return names.sort();
     }
 }
 
-/* What is wrong with an answer, one line per problem with the path of the value it is about; empty for a valid one. */
-function outputErrors(schema: ChatOutputSchema, value: unknown): readonly string[] {
+/*
+ * What is wrong with an answer, one line per problem with the path of the value it is about; empty for a valid one. The
+ * answer nests no deeper than `keepingProblem` allows. `steps` is the work it took, so a test needs no clock to hold it.
+ */
+export function checkOutput(schema: ChatOutputSchema, value: unknown): { errors: readonly string[]; steps: number } {
+    let check: Check | undefined;
+
     try {
-        return new Check(inspect(schema)).run(value);
+        check = new Check(inspect(schema));
+
+        return { errors: check.run(value), steps: check.steps };
     } catch (error) {
-        return [error instanceof TooMuchWork ? '/: takes too much work to check' : `/: could not be checked (${errorText(error)})`];
+        const reason = error instanceof TooMuchWork ? 'takes too much work to check' : `could not be checked (${errorText(error)})`;
+
+        return { errors: [`/: ${reason}`], steps: check?.steps ?? 0 };
     }
+}
+
+function holdsValues(value: unknown): value is object {
+    return typeof value === 'object' && value !== null;
 }
 
 function nestsTooDeep(answer: unknown): boolean {
-    const left: { value: unknown; depth: number }[] = [{ value: answer, depth: 0 }];
+    // One level at a time, since the answer can nest deeper than a function can call itself.
+    let level = [answer].filter(holdsValues);
 
-    for (let next = left.pop(); next !== undefined; next = left.pop()) {
-        const { value, depth } = next;
-
-        if (typeof value !== 'object' || value === null) {
-            continue;
-        }
-
+    for (let depth = 0; level.length > 0; depth++) {
         if (depth >= MAX_VALUE_DEPTH) {
             return true;
         }
 
-        for (const entry of Object.values(value)) {
-            left.push({ value: entry, depth: depth + 1 });
-        }
+        level = level.flatMap((value) => (Array.isArray(value) ? value : Object.values(value)).filter(holdsValues));
     }
 
     return false;
@@ -605,9 +683,12 @@ export function structuredOutputOf(schema: ChatOutputSchema, answer: BackendAnsw
     const problem = keepingProblem(answer.value);
 
     if ('errors' in answer) {
+        // A CLI can quote the answer in what it says of it, so its words are held to the same size as those of the check.
+        const errors = answer.errors.slice(0, problem === null ? MAX_ERRORS : MAX_ERRORS - 1).map((error) => error.slice(0, MAX_ERROR_LENGTH));
+
         return {
             state: 'invalid',
-            errors: [...answer.errors, ...(problem === null ? [] : [problem])],
+            errors: problem === null ? errors : [...errors, problem],
             ...(answer.value === undefined || problem !== null ? {} : { value: answer.value })
         };
     }
@@ -616,7 +697,7 @@ export function structuredOutputOf(schema: ChatOutputSchema, answer: BackendAnsw
         return { state: 'invalid', errors: [problem] };
     }
 
-    const errors = outputErrors(schema, answer.value);
+    const { errors } = checkOutput(schema, answer.value);
 
     return errors.length === 0 ? { state: 'valid', value: answer.value } : { state: 'invalid', errors: [...errors], value: answer.value };
 }
