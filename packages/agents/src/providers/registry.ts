@@ -1,4 +1,4 @@
-import type { AgentKind, ProviderCapabilities, ProviderInfo } from '@adecore/agent-contracts';
+import type { AgentKind, ModelInfo, ProviderCapabilities, ProviderInfo } from '@adecore/agent-contracts';
 import { DEFAULT_CODEX_CLIENT } from '../backends/codex-transport.ts';
 import { ModelCatalog } from './catalog.ts';
 import { createClaudeProvider } from './claude-provider.ts';
@@ -51,6 +51,18 @@ export function unofferedProvider(kind: AgentKind): ChatProvider {
 /* The chat CLIs this package ships, for a registry made without a list of its own. */
 function shippedProviders(): ChatProvider[] {
     return [createClaudeProvider(), createCodexProvider({ client: DEFAULT_CODEX_CLIENT })];
+}
+
+/*
+ * The models as a client reads them. It takes a model that says nothing of a schema as one that follows the provider, so
+ * where the session refuses such a model, the list says so. An agent that has yet to say what it takes is not refused yet.
+ */
+function offeredModels(provider: ChatProvider): ModelInfo[] {
+    const models = provider.catalog.list();
+
+    return provider.structuredOutputByModel === true && provider.structuredOutputKnown?.() !== false
+        ? models.map((model) => ({ ...model, structuredOutput: model.structuredOutput === true }))
+        : models;
 }
 
 export interface ProviderRegistryOptions {
@@ -121,7 +133,7 @@ export class ProviderRegistry {
                 kind: provider.kind,
                 name: provider.name,
                 ...(await this.detection(provider)),
-                models: provider.catalog.list(),
+                models: offeredModels(provider),
                 defaultModel: provider.catalog.defaultModel || null,
                 capabilities: provider.capabilities,
                 resumeCommand: provider.resumeCommand,
