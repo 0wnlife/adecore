@@ -152,7 +152,9 @@ async function openQuestion(outputSchema?: typeof COUNT) {
         },
         sent: () =>
             requests.flatMap(({ method, params }) =>
-                method === 'turn/start' || method === 'turn/steer' ? [[method, (params?.input as Array<{ text: string }>)[0]?.text, params?.outputSchema]] : []
+                method === 'turn/start' || method === 'turn/steer'
+                    ? [[method, (params?.input as Array<{ text: string }> | undefined)?.[0]?.text, params?.outputSchema]]
+                    : []
             ),
         lastTurn: () => session.thread.list().findLast((item) => item.kind === 'turn')
     };
