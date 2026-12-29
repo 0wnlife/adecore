@@ -56,6 +56,14 @@ test('an ACP agent is asked at its start whether it takes a schema, and the host
     await session.dispose();
 });
 
+test('what an agent says of a wrong answer is kept short on the turn, however long it is', async () => {
+    const { session, ask } = acpChat(createGrokProvider({}), { outputSchemas: 'grok', metaVersion: '1.0.45' });
+    const { structuredOutput } = await ask(`no answer: ${'x'.repeat(100_000)}`, COUNT);
+
+    expect(structuredOutput).toEqual({ state: 'invalid', errors: ['x'.repeat(500)] });
+    await session.dispose();
+});
+
 test('an ACP agent that takes none is refused before its prompt goes out', async () => {
     const cases: Array<[ChatProvider, FakeAcpOptions]> = [
         [createGrokProvider({}), { metaVersion: '1.0.44' }],
