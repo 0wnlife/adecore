@@ -89,7 +89,7 @@ The schema goes with the work it was sent for:
 - It takes `type`, `enum`, `const`, `properties`, `required`, `additionalProperties`, `propertyNames`, `items`, `prefixItems`, `anyOf`, `oneOf`, `allOf`, `not`, `$defs`, `definitions`, a `$ref` inside the schema, and the limits on numbers, lengths and counts.
 - Every other keyword that would constrain the answer is refused, such as `pattern`, `patternProperties`, `if` and a `$ref` to another document. `format` is allowed but not checked, as in JSON Schema 2020-12.
 
-A CLI or its model can be stricter than this about a schema. The turn then fails with the CLI's message, and with `output-schema-refused` where the backend can tell that the schema was the reason.
+A CLI or its model can be stricter than this about a schema. OpenAI, for one, wants `"additionalProperties": false` on every object and every property in `required`, and Codex passes a schema on as it is. The turn then fails with the CLI's message, and with `output-schema-refused` where the backend can tell that the schema was the reason.
 
 ## Approvals and questions
 

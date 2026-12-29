@@ -21,10 +21,15 @@ type Frame = Record<string, unknown>;
  */
 export const CODEX_REJECTED_HISTORY = 'invalid_encrypted_content';
 
-function rejectedHistoryCode(error: Frame): string | null {
-    const texts = [str(error.message), str(error.additionalDetails)];
+// Its code for a turn whose `outputSchema` breaks a rule of strict structured output, passed on the same way.
+const REFUSED_SCHEMA = 'invalid_json_schema';
 
-    return texts.some((text) => text?.includes(CODEX_REJECTED_HISTORY) === true) ? CODEX_REJECTED_HISTORY : null;
+function passesOn(error: Frame, code: string): boolean {
+    return [str(error.message), str(error.additionalDetails)].some((text) => text?.includes(code) === true);
+}
+
+function rejectedHistoryCode(error: Frame): string | null {
+    return passesOn(error, CODEX_REJECTED_HISTORY) ? CODEX_REJECTED_HISTORY : null;
 }
 
 const GOAL_STATUSES: Record<string, ChatGoalStatus> = {
@@ -328,6 +333,8 @@ export class CodexProtocol {
     // The input the thread shows for an item, so an approval about it can repeat what it is for.
     private readonly toolInputs = new Map<string, RequestOwner & { input: unknown; changes: ChatFileChange[] }>();
     private codexTurnId: string | null = null;
+    // The last message of the turn that is no commentary along the way, which is the answer once the turn completed.
+    private answerText: string | null = null;
     // The row of the turn's plan, which every `turn/plan/updated` replaces and the turn's end settles.
     private planRef: string | null = null;
     // The code of the turn's last error Codex gave up on, kept for the failed turn, whose own error may lack it.
@@ -363,6 +370,11 @@ export class CodexProtocol {
 
     constructor(generation: number) {
         this.generation = generation;
+    }
+
+    /* The final message of the turn that runs, or of the last one that completed. */
+    get turnAnswer(): string | null {
+        return this.answerText;
     }
 
     /* The turn Codex is running, what `turn/interrupt` needs. */
@@ -520,6 +532,7 @@ export class CodexProtocol {
             case 'turn/started':
                 this.codexTurnId = isRecord(params.turn) ? str(params.turn.id) : null;
                 this.failureCode = null;
+                this.answerText = null;
                 events.push({ type: 'turn.started' });
 
                 break;
@@ -1055,6 +1068,10 @@ export class CodexProtocol {
                     return;
                 }
 
+                if (completed && item.phase !== 'commentary') {
+                    this.answerText = str(item.text);
+                }
+
                 this.text(ref, str(item.text) ?? '', completed, events, str(item.phase) ?? undefined);
 
                 return;
@@ -1295,6 +1312,7 @@ export class CodexProtocol {
             // Codex reports no cost; the turn keeps a zero so the fold label can still say how long it took.
             costUsd: 0,
             ...(status === 'failed' ? { error: error ?? 'The turn failed' } : {}),
+            ...(status === 'failed' && isRecord(turn.error) && passesOn(turn.error, REFUSED_SCHEMA) ? { schemaRefused: true } : {}),
             ...(code === null ? {} : { code }),
             ...(turnId === null ? {} : { native: { turnId } }),
             ...(limit === null ? {} : { limit })

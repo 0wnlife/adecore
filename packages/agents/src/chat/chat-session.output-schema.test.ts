@@ -7,15 +7,13 @@ import { ModelCatalog } from '../providers/catalog.ts';
 import type { ChatProvider } from '../providers/provider.ts';
 import { fakeClaude } from '../testing/fake-claude.ts';
 import { inProcess } from '../testing/fake-cli.ts';
-import { claudeProvider, codexProvider as plainCodexProvider } from '../testing/providers.ts';
-import { chatWatch, flush, info } from './chat-session.fixture.test.ts';
+import { fakeCodexWith, type FakeCodexOptions } from '../testing/fake-codex.ts';
+import { claudeProvider, codexProvider } from '../testing/providers.ts';
+import { chatWatch, codexSession, flush, info } from './chat-session.fixture.test.ts';
 import { ChatSession } from './chat-session.ts';
 
 const COUNT: ChatOutputSchema = { type: 'object', properties: { count: { type: 'integer' } }, required: ['count'], additionalProperties: false };
 const WORD: ChatOutputSchema = { type: 'object', properties: { word: { type: 'string' } }, required: ['word'] };
-
-// Codex is given no schema yet, so this one stands in for a CLI that takes it per turn.
-const codexProvider: ChatProvider = { ...plainCodexProvider, capabilities: { ...plainCodexProvider.capabilities, structuredOutput: 'turn' } };
 
 interface Started {
     launch: BackendLaunch;
@@ -549,5 +547,40 @@ test('a schema Claude Code ends over is refused on the turn, and the next messag
     const next = await settled(session, watch);
     expect(next.state).toBe('done');
     expect(next.errorCode).toBeUndefined();
+    await session.dispose();
+});
+
+test('Codex gets the schema with the turn and its final message is the answer', async () => {
+    const requests: NonNullable<FakeCodexOptions['requests']> = [];
+    const cli = inProcess(fakeCodexWith({ requests }));
+    const watch = chatWatch();
+    const session = codexSession(cli.spawn, null, {}, watch.look);
+
+    session.send('answer: {"count":7}', { outputSchema: COUNT });
+    expect((await settled(session, watch)).structuredOutput).toEqual({ state: 'valid', value: { count: 7 } });
+
+    session.send('answer: Seven.', { outputSchema: COUNT });
+    expect((await settled(session, watch)).structuredOutput).toMatchObject({ state: 'invalid', value: 'Seven.' });
+
+    session.send('hello');
+    expect((await settled(session, watch)).structuredOutput).toBeUndefined();
+
+    expect(cli.started).toHaveLength(1);
+    expect(requests.filter(({ method }) => method === 'turn/start').map(({ params }) => params.outputSchema)).toEqual([COUNT, COUNT, undefined]);
+    await session.dispose();
+});
+
+test('a schema the API refuses fails the turn on Codex with a code of its own, and the process goes on', async () => {
+    const cli = inProcess(fakeCodexWith({}));
+    const watch = chatWatch();
+    const session = codexSession(cli.spawn, null, {}, watch.look);
+
+    // The API wants every property in `required`, which JSON Schema does not.
+    session.send('answer: {}', { outputSchema: { ...COUNT, required: [] } });
+    expect(await settled(session, watch)).toMatchObject({ state: 'error', errorCode: 'output-schema-refused' });
+
+    session.send('answer: {"count":7}', { outputSchema: COUNT });
+    expect(await settled(session, watch)).toMatchObject({ state: 'done', structuredOutput: { state: 'valid' } });
+    expect(cli.started).toHaveLength(1);
     await session.dispose();
 });
