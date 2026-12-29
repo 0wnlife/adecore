@@ -152,6 +152,9 @@ test('an agent that takes no schema says so in its handshake, and a turn with on
         [{ version: '' }, GROK, false],
         [{ version: '1.0' }, GROK, false],
         [{ version: 'dev' }, GROK, false],
+        [{ metaVersion: '1.0.45-alpha.1' }, GROK, false],
+        [{ metaVersion: '1.0.46-alpha.1' }, GROK, true],
+        [{ metaVersion: 'nightly 2026.12.29' }, GROK, false],
         [{ version: '', metaVersion: '1.0.45' }, GROK, true]
     ];
 

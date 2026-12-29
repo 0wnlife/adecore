@@ -83,7 +83,7 @@ The schema goes with the work it was sent for:
 - A turn that goes on with that work (a finished task, a message from another chat, a limit that lifted) answers in the same schema. So the turn that hands out the work can be `missing` and a later one `valid`. A summary for a fork or a compaction in between has no schema and changes nothing about that.
 - The next message without a schema drops it, and so does a task another agent gives the chat. `info.schemaTurnId` names the turn whose schema still counts. A host that opens a turn with `ChatSession.wake` says in `work` what it is: `continued` goes on with the work, `new` is an assignment of its own, and `aside` is neither.
 - A queued message edited with a schema takes that one. Edited without, it keeps the one it had.
-- An optional Codex question can outlive its turn. The turn its answer starts has the schema of the turn that asked.
+- An optional Codex question can outlive its turn. The turn its answer starts has the schema of the turn that asked, and work that goes on from there keeps it. An answer given while another message's turn starts or runs joins that turn and its schema.
 - A turn resumed after a restart keeps its schema.
 - Where the capability is `session`, another schema, or none after one, starts a new process that resumes the conversation. The message waits while background work of the old process still runs. A turn the CLI opens by itself in that process has its schema too.
 

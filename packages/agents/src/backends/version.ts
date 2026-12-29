@@ -19,7 +19,13 @@ export function olderThan(version: string, floor: string): boolean {
     return (compared(version, floor) ?? 0) < 0;
 }
 
-/* Whether a version certainly is the floor or newer; one that is not `x.y.z` never is. */
+/*
+ * Whether a version certainly is the floor or newer. One that does not start with `x.y.z` never is, and what follows it
+ * makes one of exactly the floor older, as a prerelease is, unless that is a build (`+5`) or a word apart from it.
+ */
 export function atLeast(version: string, floor: string): boolean {
-    return (compared(version, floor) ?? -1) >= 0;
+    const suffix = /^\d+\.\d+\.\d+(.*)$/s.exec(version)?.[1];
+    const order = suffix === undefined ? null : compared(version, floor);
+
+    return order !== null && (order > 0 || (order === 0 && /^(?:$|[+\s])/.test(suffix!)));
 }

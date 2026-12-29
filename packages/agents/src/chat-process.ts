@@ -199,7 +199,9 @@ export class StreamTail {
 
     /* Only lines that can still end up in the note are kept, each no longer than the note. */
     private add(text: string): void {
-        const [rest = '', ...lines] = text.split('\n');
+        // A lone `\r` starts a line as well, since a CLI that redraws its progress can print an error over it. A `\r\n` then
+        // leaves an empty line, which is not kept.
+        const [rest = '', ...lines] = text.split(/[\r\n]/);
         this.open = (this.open + rest).slice(0, NOTE_TAIL_CHARS);
 
         for (const line of lines) {

@@ -965,10 +965,13 @@ class AcpBackend implements ChatBackend {
         void this.requestPrompt(transport, turn, prompt);
     }
 
+    get takesOutputSchema(): boolean {
+        return this.schemas !== null;
+    }
+
     /*
-     * The schema of a turn with the way this process takes it. A chat knows of the agent only what its latest process
-     * said, which may be a newer one than this. So the refusal is thrown as the chat's own, and the turn ends as one
-     * whose prompt never went out.
+     * The schema of a turn with the way this process takes it. A chat asks `takesOutputSchema` first; for a host that did
+     * not, the refusal is the chat's own, of a prompt that never went out.
      */
     private askedOf({ outputSchema: schema }: TurnInput): PromptState['asked'] {
         if (schema === undefined) {

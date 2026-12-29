@@ -6,8 +6,17 @@ const MAX_ERROR_BYTES = 64 * 1024;
 // The status already says that the request failed, so a body that is slow to come is not worth a longer wait.
 const ERROR_BODY_TIMEOUT_MS = 5_000;
 
-// Codes that say a request was wrong without saying what in it, so the message may still name the schema.
-const UNSPECIFIC_CODES: ReadonlySet<unknown> = new Set(['invalid_request_error', 'invalid_parameter_value', 'unsupported_parameter', 'unsupported_value']);
+// Codes, in lower case, that say a request was wrong without saying what in it, so the message may still name the schema.
+const UNSPECIFIC_CODES: ReadonlySet<string> = new Set([
+    'bad_request',
+    'badrequest',
+    'invalid_parameter_value',
+    'invalid_request',
+    'invalid_request_error',
+    'invalid_value',
+    'unsupported_parameter',
+    'unsupported_value'
+]);
 
 /* The body as text, or null for one that is too long, that did not end in time or that a stop cut off. */
 async function shortText(body: ReadableStream<Uint8Array>, signal: AbortSignal): Promise<string | null> {
@@ -50,6 +59,11 @@ function isFormat(name: unknown): boolean {
     return typeof name === 'string' && name.startsWith('response_format');
 }
 
+/* Whether a code names a cause. One of digits only repeats the status, as a number does. */
+function namesCause(code: unknown): boolean {
+    return typeof code === 'string' && !/^\d*$/.test(code) && !UNSPECIFIC_CODES.has(code.toLowerCase());
+}
+
 function namesSchema(body: unknown): boolean {
     if (!isRecord(body)) {
         return false;
@@ -70,7 +84,7 @@ function namesSchema(body: unknown): boolean {
         return body.detail.some((entry) => isRecord(entry) && Array.isArray(entry.loc) && entry.loc.some(isFormat));
     }
 
-    if (typeof code === 'string' && code !== '' && !UNSPECIFIC_CODES.has(code)) {
+    if (namesCause(code)) {
         return false;
     }
 
